@@ -549,6 +549,12 @@ button.small {
   border: 1px solid var(--danger-line);
 }
 
+.banner.notice {
+  background: var(--info-soft);
+  color: var(--info);
+  border: 1px solid var(--info-line);
+}
+
 .banner p {
   margin: 0;
 }

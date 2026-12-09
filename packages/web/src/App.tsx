@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './api';
+import { api, setUnauthorizedHandler } from './api';
 import { AuditLogPanel } from './components/AuditLogPanel';
 import { LoginPanel } from './components/LoginPanel';
 import { PatientPanel } from './components/PatientPanel';
@@ -28,6 +28,7 @@ export function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const selectedPatient = patients.find((patient) => patient.id === selectedPatientId) ?? null;
 
@@ -55,9 +56,25 @@ export function App() {
     if (session) void refresh(session);
   }, [session, refresh]);
 
+  // An expired token sends the user back to the sign-in screen with a short note.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      sessionStorage.removeItem(SESSION_KEY);
+      setSession(null);
+      setPatients([]);
+      setTasks([]);
+      setSelectedPatientId(null);
+      setError(null);
+      setNotice('Your session ended. Sign in again.');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
   const handleLogin = (next: Session) => {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
     setSession(next);
+    setError(null);
+    setNotice(null);
   };
 
   const handleLogout = () => {
@@ -67,9 +84,10 @@ export function App() {
     setTasks([]);
     setSelectedPatientId(null);
     setError(null);
+    setNotice(null);
   };
 
-  if (!session) return <LoginPanel onLogin={handleLogin} />;
+  if (!session) return <LoginPanel onLogin={handleLogin} notice={notice} />;
 
   return (
     <div className="shell">

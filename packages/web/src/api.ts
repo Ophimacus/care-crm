@@ -20,6 +20,18 @@ interface RequestOptions {
   body?: unknown;
 }
 
+type UnauthorizedHandler = () => void;
+
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+/**
+ * The app registers one handler. The API calls it when a request that carried a
+ * token is rejected with 401, so an expired session returns the user to login.
+ */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (options.token) headers.authorization = `Bearer ${options.token}`;
@@ -35,6 +47,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const payload: unknown = await response.json().catch(() => null);
 
   if (!response.ok) {
+    if (response.status === 401 && options.token) unauthorizedHandler?.();
     const error = (payload as { error?: { message?: string; details?: unknown } } | null)?.error;
     throw new ApiError(
       response.status,

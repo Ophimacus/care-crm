@@ -4,9 +4,10 @@ import type { Session } from '../types';
 
 interface Props {
   onLogin: (session: Session) => void;
+  notice?: string | null;
 }
 
-export function LoginPanel({ onLogin }: Props) {
+export function LoginPanel({ onLogin, notice }: Props) {
   const [tenantSlug, setTenantSlug] = useState('demo-clinic');
   const [email, setEmail] = useState('coordinator@demo-clinic.test');
   const [password, setPassword] = useState('');
@@ -86,6 +87,12 @@ export function LoginPanel({ onLogin }: Props) {
         <p className="hint" id="mfa-hint">
           Code from your authenticator app.
         </p>
+
+        {notice ? (
+          <p className="banner notice" role="status">
+            {notice}
+          </p>
+        ) : null}
 
         {error ? (
           <p className="banner error" role="alert">
