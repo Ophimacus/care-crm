@@ -29,6 +29,11 @@ process.env.MONGODB_URI = uri;
 process.env.NODE_ENV = 'development';
 process.env.PORT = String(PORT);
 process.env.LOG_LEVEL = 'warn';
+// The check must run with no .env file (CI has none), so it supplies its own
+// throwaway secrets. Real deployments get these from a secret store.
+process.env.JWT_SECRET ??= 'e2e-only-jwt-secret-0123456789abcdef';
+process.env.WEBHOOK_SECRET ??= 'e2e-only-webhook-secret-0123456789';
+process.env.REQUIRE_MFA ??= 'true';
 
 const seedExit = await new Promise((resolve) => {
   const child = spawn(process.execPath, ['dist/scripts/seed.js'], {
