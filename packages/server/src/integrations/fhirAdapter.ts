@@ -54,9 +54,11 @@ const toCanonical = (resource: FhirObservation): CanonicalObservationInput | nul
   const isBloodPressure = codes.some((code) => LOINC_TO_TYPE[code] === 'blood_pressure');
   if (isBloodPressure) {
     const systolic =
-      componentValue('8480-6') ?? (codes.includes('8480-6') ? resource.valueQuantity?.value : undefined);
+      componentValue('8480-6') ??
+      (codes.includes('8480-6') ? resource.valueQuantity?.value : undefined);
     const diastolic =
-      componentValue('8462-4') ?? (codes.includes('8462-4') ? resource.valueQuantity?.value : undefined);
+      componentValue('8462-4') ??
+      (codes.includes('8462-4') ? resource.valueQuantity?.value : undefined);
     if (systolic === undefined || diastolic === undefined) return null;
     return {
       ...base,
@@ -69,7 +71,8 @@ const toCanonical = (resource: FhirObservation): CanonicalObservationInput | nul
   const value = resource.valueQuantity?.value;
   if (value === undefined) return null;
 
-  if (codes.includes('8867-4')) return { ...base, type: 'heart_rate', heartRate: Math.round(value) };
+  if (codes.includes('8867-4'))
+    return { ...base, type: 'heart_rate', heartRate: Math.round(value) };
   if (codes.includes('29463-7')) return { ...base, type: 'weight', weightKg: value };
   if (codes.includes('2708-6') || codes.includes('59408-5')) {
     return { ...base, type: 'spo2', spo2: Math.round(value) };
@@ -91,10 +94,15 @@ export const fhirAdapter: IngestAdapter = {
       throw badRequest('FHIR payload must be an object.');
     }
 
-    const root = payload as { resourceType?: string; entry?: Array<{ resource?: FhirObservation }> };
+    const root = payload as {
+      resourceType?: string;
+      entry?: Array<{ resource?: FhirObservation }>;
+    };
     const resources: FhirObservation[] =
       root.resourceType === 'Bundle'
-        ? (root.entry ?? []).map((entry) => entry.resource).filter((r): r is FhirObservation => Boolean(r))
+        ? (root.entry ?? [])
+            .map((entry) => entry.resource)
+            .filter((r): r is FhirObservation => Boolean(r))
         : [root as FhirObservation];
 
     const observations = resources.filter((resource) => resource.resourceType === 'Observation');

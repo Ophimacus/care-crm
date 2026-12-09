@@ -190,7 +190,10 @@ export async function ingestObservations(
   };
 }
 
-export async function getObservation(tenantId: string, observationId: string): Promise<ObservationDto> {
+export async function getObservation(
+  tenantId: string,
+  observationId: string,
+): Promise<ObservationDto> {
   const doc = await Observation.findOne({
     _id: observationId,
     ...tenantFilter(tenantId),

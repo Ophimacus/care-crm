@@ -21,7 +21,10 @@ const toIso = (value: string | undefined): string | null => {
   return `${year}-${month}-${day}T${hour}:${minute}:${second}Z`;
 };
 
-const LOINC_TO_FIELD: Record<string, 'systolic' | 'diastolic' | 'heartRate' | 'weightKg' | 'spo2' | 'glucoseMgDl'> = {
+const LOINC_TO_FIELD: Record<
+  string,
+  'systolic' | 'diastolic' | 'heartRate' | 'weightKg' | 'spo2' | 'glucoseMgDl'
+> = {
   '8480-6': 'systolic',
   '8462-4': 'diastolic',
   '8867-4': 'heartRate',
@@ -33,7 +36,9 @@ const LOINC_TO_FIELD: Record<string, 'systolic' | 'diastolic' | 'heartRate' | 'w
 
 interface Group {
   measuredAt: string;
-  values: Partial<Record<'systolic' | 'diastolic' | 'heartRate' | 'weightKg' | 'spo2' | 'glucoseMgDl', number>>;
+  values: Partial<
+    Record<'systolic' | 'diastolic' | 'heartRate' | 'weightKg' | 'spo2' | 'glucoseMgDl', number>
+  >;
 }
 
 /**
@@ -63,7 +68,6 @@ export const hl7Adapter: IngestAdapter = {
     if (!patientExternalId) throw badRequest('PID-3 (patient id) is missing.');
 
     const groups = new Map<string, Group>();
-    let index = 0;
 
     for (const segment of segments) {
       if (!segment.startsWith('OBX')) continue;
@@ -81,7 +85,6 @@ export const hl7Adapter: IngestAdapter = {
       const group = groups.get(subId) ?? { measuredAt, values: {} };
       group.values[field] = rawValue;
       groups.set(subId, group);
-      index += 1;
     }
 
     if (groups.size === 0) {

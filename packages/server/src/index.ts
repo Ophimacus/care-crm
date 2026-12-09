@@ -10,7 +10,9 @@ async function main(): Promise<void> {
 
   const app = createApp();
   const server = app.listen(env.PORT, HOST, () => {
-    logger.info({ port: env.PORT, host: HOST, env: env.NODE_ENV }, 'care-crm server listening');
+    const address = server.address();
+    const port = typeof address === 'object' && address !== null ? address.port : env.PORT;
+    logger.info({ port, host: HOST, env: env.NODE_ENV }, 'care-crm server listening');
   });
 
   const shutdown = async (signal: string): Promise<void> => {

@@ -45,7 +45,10 @@ export async function login(
   input: LoginInput,
   context: { ip?: string; requestId?: string },
 ): Promise<LoginResult> {
-  const tenant = await Tenant.findOne({ slug: input.tenantSlug, status: 'active' }).lean<TenantDoc>();
+  const tenant = await Tenant.findOne({
+    slug: input.tenantSlug,
+    status: 'active',
+  }).lean<TenantDoc>();
   if (!tenant) throw unauthenticated('Invalid credentials.');
 
   const user = await User.findOne({
@@ -74,7 +77,11 @@ export async function login(
 
   if (user.mfaEnabled) {
     if (!input.mfaCode) {
-      throw new AppError(401, 'MFA_REQUIRED', 'Enter the 6-digit code from your authenticator app.');
+      throw new AppError(
+        401,
+        'MFA_REQUIRED',
+        'Enter the 6-digit code from your authenticator app.',
+      );
     }
     const secret = (user as UserDoc & { mfaSecret?: string }).mfaSecret;
     if (!secret || !verifyTotp(secret, input.mfaCode)) {

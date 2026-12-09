@@ -37,7 +37,14 @@ export function VitalsPanel({ token, patient, onError }: Props) {
   const [observations, setObservations] = useState<Observation[]>([]);
   const [type, setType] = useState('blood_pressure');
   const [measuredAt, setMeasuredAt] = useState(localNow);
-  const [values, setValues] = useState({ systolic: '', diastolic: '', heartRate: '', weightKg: '', spo2: '', glucoseMgDl: '' });
+  const [values, setValues] = useState({
+    systolic: '',
+    diastolic: '',
+    heartRate: '',
+    weightKg: '',
+    spo2: '',
+    glucoseMgDl: '',
+  });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -86,7 +93,14 @@ export function VitalsPanel({ token, patient, onError }: Props) {
     try {
       const created = await api.createObservation(token, patient.id, payload);
       setObservations((current) => [created.data, ...current]);
-      setValues({ systolic: '', diastolic: '', heartRate: '', weightKg: '', spo2: '', glucoseMgDl: '' });
+      setValues({
+        systolic: '',
+        diastolic: '',
+        heartRate: '',
+        weightKg: '',
+        spo2: '',
+        glucoseMgDl: '',
+      });
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not save the reading');
     } finally {

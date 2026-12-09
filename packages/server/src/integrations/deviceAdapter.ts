@@ -73,9 +73,11 @@ export const deviceAdapter: IngestAdapter = {
             throw badRequest(`Reading ${index} has no value.`);
           }
           const value = Math.round(reading.value);
-          if (reading.type === 'heart_rate') results.push({ ...base, type: 'heart_rate', heartRate: value });
+          if (reading.type === 'heart_rate')
+            results.push({ ...base, type: 'heart_rate', heartRate: value });
           if (reading.type === 'spo2') results.push({ ...base, type: 'spo2', spo2: value });
-          if (reading.type === 'glucose') results.push({ ...base, type: 'glucose', glucoseMgDl: value });
+          if (reading.type === 'glucose')
+            results.push({ ...base, type: 'glucose', glucoseMgDl: value });
           break;
         }
         case 'weight': {

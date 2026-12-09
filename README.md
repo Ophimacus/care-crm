@@ -103,11 +103,17 @@ returns `409` with the allowed next states.
 
 ```bash
 npm install
-# MongoDB must be reachable at the URI in packages/server/.env
+npm run dev:db        # in-memory MongoDB on 127.0.0.1:27017, no install needed
 npm run seed          # demo tenant, users, patients, tasks, readings
 npm run dev:server    # http://127.0.0.1:4000
 npm run dev:web       # http://127.0.0.1:5173
 ```
+
+`dev:db` keeps all data in memory and drops it when the process stops. For a persistent
+database, point `MONGODB_URI` in `packages/server/.env` at any MongoDB instance and skip
+`dev:db`.
+
+Run the steps in three terminals, or start `dev:db` first and then the two apps.
 
 `npm run seed` prints the demo password, the TOTP secret and a current 6-digit code. Add the secret to
 any authenticator app, or set `REQUIRE_MFA=false` in `packages/server/.env` for local work.
@@ -115,9 +121,20 @@ any authenticator app, or set `REQUIRE_MFA=false` in `packages/server/.env` for 
 ## Checks
 
 ```bash
-npm run typecheck     # both packages
+npm run lint          # ESLint, both packages
+npm run format:check  # Prettier
+npm run typecheck     # tsc, both packages, no emit
 npm run build         # tsc (server) + vite build (web)
+npm run e2e           # in-memory MongoDB, real seed, real API, database read-back
 ```
+
+`npm run e2e` needs no external database. It starts an in-memory MongoDB, runs `dist/scripts/seed.js`,
+starts the app, logs in with a generated TOTP code, creates a patient, posts a reading, checks that an
+out-of-bounds reading is rejected, reads the audit rows back, and proves tenant isolation. It exits
+non-zero on any failure.
+
+`.github/workflows/ci.yml` runs lint, format check, typecheck, build and e2e on every push to `main`
+and on every pull request.
 
 ## Production notes
 

@@ -37,7 +37,11 @@ export function LoginPanel({ onLogin }: Props) {
 
         <label>
           Practice
-          <input value={tenantSlug} onChange={(event) => setTenantSlug(event.target.value)} required />
+          <input
+            value={tenantSlug}
+            onChange={(event) => setTenantSlug(event.target.value)}
+            required
+          />
         </label>
         <label>
           Email

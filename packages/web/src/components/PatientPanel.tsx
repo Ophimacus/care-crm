@@ -13,7 +13,14 @@ interface Props {
 
 const PROGRAMS = ['CCM', 'RPM', 'BHI', 'PCM', 'APCM'];
 
-export function PatientPanel({ token, patients, selectedPatientId, onSelect, onChanged, onError }: Props) {
+export function PatientPanel({
+  token,
+  patients,
+  selectedPatientId,
+  onSelect,
+  onChanged,
+  onError,
+}: Props) {
   const [search, setSearch] = useState('');
   const [form, setForm] = useState({
     mrn: '',

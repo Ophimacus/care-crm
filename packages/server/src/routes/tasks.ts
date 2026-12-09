@@ -10,7 +10,12 @@ import {
 } from '../contracts/task.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole, requireScope } from '../middleware/rbac.js';
-import { validate, validatedBody, validatedParams, validatedQuery } from '../middleware/validate.js';
+import {
+  validate,
+  validatedBody,
+  validatedParams,
+  validatedQuery,
+} from '../middleware/validate.js';
 import { recordAudit } from '../services/auditService.js';
 import { createTask, getTask, listTasks, updateTask } from '../services/taskService.js';
 

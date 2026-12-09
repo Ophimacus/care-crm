@@ -34,9 +34,11 @@ export const unauthenticated = (message = 'Authentication required.') =>
 export const forbidden = (message = 'You do not have permission for this action.') =>
   new AppError(403, 'FORBIDDEN', message);
 
-export const notFound = (resource = 'Resource') => new AppError(404, 'NOT_FOUND', `${resource} not found.`);
+export const notFound = (resource = 'Resource') =>
+  new AppError(404, 'NOT_FOUND', `${resource} not found.`);
 
-export const conflict = (message: string, details?: unknown) => new AppError(409, 'CONFLICT', message, details);
+export const conflict = (message: string, details?: unknown) =>
+  new AppError(409, 'CONFLICT', message, details);
 
 export const isDuplicateKeyError = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { code?: number }).code === 11000;

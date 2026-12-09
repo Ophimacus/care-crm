@@ -17,7 +17,16 @@ const auditLogSchema = new Schema(
     },
     resourceType: {
       type: String,
-      enum: ['patient', 'observation', 'task', 'time_entry', 'user', 'tenant', 'session', 'webhook'],
+      enum: [
+        'patient',
+        'observation',
+        'task',
+        'time_entry',
+        'user',
+        'tenant',
+        'session',
+        'webhook',
+      ],
       required: true,
     },
     resourceId: { type: String },

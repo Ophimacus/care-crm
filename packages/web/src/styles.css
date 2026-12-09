@@ -7,7 +7,11 @@
   --line: #dde3ea;
   --accent: #1f6feb;
   --danger: #b42318;
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family:
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    sans-serif;
 }
 
 * {

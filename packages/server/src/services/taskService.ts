@@ -119,10 +119,9 @@ export async function updateTask(
   if (input.status && input.status !== current.status) {
     const allowed = TASK_TRANSITIONS[current.status as TaskStatus] ?? [];
     if (!allowed.includes(input.status)) {
-      throw conflict(
-        `Cannot move a task from "${current.status}" to "${input.status}".`,
-        { allowedNext: allowed },
-      );
+      throw conflict(`Cannot move a task from "${current.status}" to "${input.status}".`, {
+        allowedNext: allowed,
+      });
     }
     set.status = input.status;
     if (input.status === 'done' || input.status === 'cancelled') set.closedAt = new Date();
@@ -145,11 +144,10 @@ export async function updateTask(
   if (Object.keys(set).length > 0) update.$set = set;
   if (Object.keys(push).length > 0) update.$push = push;
 
-  const doc = await Task.findOneAndUpdate(
-    { _id: taskId, ...tenantFilter(tenantId) },
-    update,
-    { new: true, runValidators: true },
-  ).lean<TaskDoc>();
+  const doc = await Task.findOneAndUpdate({ _id: taskId, ...tenantFilter(tenantId) }, update, {
+    new: true,
+    runValidators: true,
+  }).lean<TaskDoc>();
 
   if (!doc) throw notFound('Task');
   return toDto(doc);

@@ -209,7 +209,8 @@ async function main(): Promise<void> {
           patientId: patientIds[2],
           type: 'care_plan_review',
           title: 'Care plan review requested',
-          description: 'Coordinator flagged the plan for clinician review. No clinical change made.',
+          description:
+            'Coordinator flagged the plan for clinician review. No clinical change made.',
           priority: 'normal',
           status: 'open',
           createdBy: admin._id,
@@ -261,7 +262,6 @@ async function main(): Promise<void> {
     'seed complete',
   );
 
-  // eslint-disable-next-line no-console
   console.log(`
 Demo tenant ready
 -----------------

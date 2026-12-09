@@ -76,14 +76,22 @@ export async function listPatients(tenantId: string, query: ListPatientsQuery) {
 }
 
 export async function getPatient(tenantId: string, patientId: string): Promise<PatientDto> {
-  const doc = await Patient.findOne({ _id: patientId, ...tenantFilter(tenantId), archivedAt: null }).lean<PatientDoc>();
+  const doc = await Patient.findOne({
+    _id: patientId,
+    ...tenantFilter(tenantId),
+    archivedAt: null,
+  }).lean<PatientDoc>();
   if (!doc) throw notFound('Patient');
   return toDto(doc);
 }
 
 /** Cross-tenant ids must look like missing records, not forbidden ones. */
 export async function assertPatientInTenant(tenantId: string, patientId: string): Promise<void> {
-  const exists = await Patient.exists({ _id: patientId, ...tenantFilter(tenantId), archivedAt: null });
+  const exists = await Patient.exists({
+    _id: patientId,
+    ...tenantFilter(tenantId),
+    archivedAt: null,
+  });
   if (!exists) throw notFound('Patient');
 }
 

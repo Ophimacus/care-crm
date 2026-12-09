@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { IsoDateTimeSchema } from './common.js';
 
-export const VitalTypeSchema = z.enum(['blood_pressure', 'heart_rate', 'weight', 'spo2', 'glucose']);
+export const VitalTypeSchema = z.enum([
+  'blood_pressure',
+  'heart_rate',
+  'weight',
+  'spo2',
+  'glucose',
+]);
 export type VitalType = z.infer<typeof VitalTypeSchema>;
 
 export const ObservationSourceSchema = z.enum(['manual', 'device', 'ehr_fhir', 'ehr_hl7v2']);
@@ -47,7 +53,9 @@ export const CreateObservationSchema = z
       });
     }
 
-    const require = (field: 'systolic' | 'diastolic' | 'heartRate' | 'weightKg' | 'spo2' | 'glucoseMgDl') => {
+    const require = (
+      field: 'systolic' | 'diastolic' | 'heartRate' | 'weightKg' | 'spo2' | 'glucoseMgDl',
+    ) => {
       if (value[field] === undefined) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,

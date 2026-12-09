@@ -49,7 +49,9 @@ integrationsRouter.post(
       throw new AppError(401, 'SIGNATURE_INVALID', 'Unknown tenant.');
     }
 
-    const payloadHash = createHash('sha256').update(req.rawBody ?? Buffer.alloc(0)).digest('hex');
+    const payloadHash = createHash('sha256')
+      .update(req.rawBody ?? Buffer.alloc(0))
+      .digest('hex');
 
     try {
       await WebhookEvent.create({

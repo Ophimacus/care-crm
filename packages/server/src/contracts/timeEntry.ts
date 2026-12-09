@@ -12,7 +12,13 @@ export const CreateTimeEntrySchema = z
     /** Service date, not the day the note was typed. */
     serviceDate: z.string().date('Must be YYYY-MM-DD'),
     minutes: z.number().int().min(1).max(240, 'A single entry cannot exceed 240 minutes'),
-    activity: z.enum(['outreach', 'care_coordination', 'education', 'device_review', 'documentation']),
+    activity: z.enum([
+      'outreach',
+      'care_coordination',
+      'education',
+      'device_review',
+      'documentation',
+    ]),
     note: z.string().trim().max(2000).optional(),
   })
   .strict();

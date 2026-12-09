@@ -1,9 +1,7 @@
 import { z } from 'zod';
 
 /** 24-char hex Mongo ObjectId, validated before it ever reaches Mongoose. */
-export const ObjectIdSchema = z
-  .string()
-  .regex(/^[a-f\d]{24}$/i, 'Must be a 24-character hex id');
+export const ObjectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Must be a 24-character hex id');
 
 /**
  * ISO-8601 timestamp with an explicit offset. Normalised to a UTC Date here so

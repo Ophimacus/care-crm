@@ -17,7 +17,12 @@ import {
 } from '../contracts/patient.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole, requireScope } from '../middleware/rbac.js';
-import { validate, validatedBody, validatedParams, validatedQuery } from '../middleware/validate.js';
+import {
+  validate,
+  validatedBody,
+  validatedParams,
+  validatedQuery,
+} from '../middleware/validate.js';
 import { recordAudit } from '../services/auditService.js';
 import { createObservation, listObservations } from '../services/observationService.js';
 import {
