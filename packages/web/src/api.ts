@@ -1,0 +1,103 @@
+import type { Observation, Page, Patient, Session, Task } from './types';
+
+const BASE = '/api/v1';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly details?: unknown;
+
+  constructor(status: number, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.details = details;
+  }
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  token?: string;
+  body?: unknown;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (options.token) headers.authorization = `Bearer ${options.token}`;
+
+  const response = await fetch(`${BASE}${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+
+  if (response.status === 204) return undefined as T;
+
+  const payload: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const error = (payload as { error?: { message?: string; details?: unknown } } | null)?.error;
+    throw new ApiError(
+      response.status,
+      error?.message ?? `Request failed with status ${response.status}`,
+      error?.details,
+    );
+  }
+
+  return payload as T;
+}
+
+export interface LoginPayload {
+  tenantSlug: string;
+  email: string;
+  password: string;
+  mfaCode?: string;
+}
+
+export interface CreatePatientPayload {
+  mrn: string;
+  firstName: string;
+  lastName: string;
+  dateOfBirth: string;
+  program: string;
+  phone?: string;
+}
+
+export interface CreateObservationPayload {
+  type: string;
+  measuredAt: string;
+  systolic?: number;
+  diastolic?: number;
+  heartRate?: number;
+  weightKg?: number;
+  spo2?: number;
+  glucoseMgDl?: number;
+}
+
+export const api = {
+  login: (payload: LoginPayload) =>
+    request<Session>('/auth/login', { method: 'POST', body: payload }),
+
+  listPatients: (token: string, search?: string) =>
+    request<Page<Patient>>(
+      `/patients?limit=50${search ? `&q=${encodeURIComponent(search)}` : ''}`,
+      { token },
+    ),
+
+  createPatient: (token: string, payload: CreatePatientPayload) =>
+    request<{ data: Patient }>('/patients', { method: 'POST', token, body: payload }),
+
+  listObservations: (token: string, patientId: string) =>
+    request<Page<Observation>>(`/patients/${patientId}/observations?limit=50`, { token }),
+
+  createObservation: (token: string, patientId: string, payload: CreateObservationPayload) =>
+    request<{ data: Observation }>(`/patients/${patientId}/observations`, {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  listTasks: (token: string) => request<Page<Task>>('/tasks?limit=50', { token }),
+
+  updateTask: (token: string, taskId: string, payload: { status?: string; note?: string }) =>
+    request<{ data: Task }>(`/tasks/${taskId}`, { method: 'PATCH', token, body: payload }),
+};

@@ -1,0 +1,203 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { api, type CreateObservationPayload } from '../api';
+import type { Observation, Patient } from '../types';
+
+interface Props {
+  token: string;
+  patient: Patient | null;
+  onError: (message: string | null) => void;
+}
+
+const TYPES = ['blood_pressure', 'heart_rate', 'weight', 'spo2', 'glucose'];
+
+const localNow = (): string => {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60_000;
+  return new Date(now.getTime() - offset).toISOString().slice(0, 16);
+};
+
+const describe = (observation: Observation): string => {
+  switch (observation.type) {
+    case 'blood_pressure':
+      return `${observation.systolic ?? '?'}/${observation.diastolic ?? '?'} mmHg`;
+    case 'heart_rate':
+      return `${observation.heartRate ?? '?'} bpm`;
+    case 'weight':
+      return `${observation.weightKg ?? '?'} kg`;
+    case 'spo2':
+      return `${observation.spo2 ?? '?'} %`;
+    case 'glucose':
+      return `${observation.glucoseMgDl ?? '?'} mg/dL`;
+    default:
+      return '—';
+  }
+};
+
+export function VitalsPanel({ token, patient, onError }: Props) {
+  const [observations, setObservations] = useState<Observation[]>([]);
+  const [type, setType] = useState('blood_pressure');
+  const [measuredAt, setMeasuredAt] = useState(localNow);
+  const [values, setValues] = useState({ systolic: '', diastolic: '', heartRate: '', weightKg: '', spo2: '', glucoseMgDl: '' });
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!patient) {
+      setObservations([]);
+      return;
+    }
+    let active = true;
+    api
+      .listObservations(token, patient.id)
+      .then((page) => {
+        if (active) setObservations(page.data);
+      })
+      .catch((err: unknown) => {
+        if (active) onError(err instanceof Error ? err.message : 'Could not load readings');
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, patient, onError]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!patient) return;
+    setBusy(true);
+    onError(null);
+
+    const payload: CreateObservationPayload = {
+      type,
+      measuredAt: new Date(measuredAt).toISOString(),
+    };
+    const numeric = (value: string): number | undefined => {
+      const parsed = Number(value);
+      return value.trim() === '' || Number.isNaN(parsed) ? undefined : parsed;
+    };
+
+    if (type === 'blood_pressure') {
+      payload.systolic = numeric(values.systolic);
+      payload.diastolic = numeric(values.diastolic);
+    }
+    if (type === 'heart_rate') payload.heartRate = numeric(values.heartRate);
+    if (type === 'weight') payload.weightKg = numeric(values.weightKg);
+    if (type === 'spo2') payload.spo2 = numeric(values.spo2);
+    if (type === 'glucose') payload.glucoseMgDl = numeric(values.glucoseMgDl);
+
+    try {
+      const created = await api.createObservation(token, patient.id, payload);
+      setObservations((current) => [created.data, ...current]);
+      setValues({ systolic: '', diastolic: '', heartRate: '', weightKg: '', spo2: '', glucoseMgDl: '' });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not save the reading');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!patient) {
+    return (
+      <section className="card">
+        <h2>Readings</h2>
+        <p className="muted">Select a patient to see readings.</p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="card">
+      <h2>
+        Readings · {patient.firstName} {patient.lastName}
+      </h2>
+
+      <form className="stack" onSubmit={submit}>
+        <div className="row-inputs">
+          <select value={type} onChange={(event) => setType(event.target.value)}>
+            {TYPES.map((option) => (
+              <option key={option} value={option}>
+                {option.replace('_', ' ')}
+              </option>
+            ))}
+          </select>
+          <input
+            type="datetime-local"
+            value={measuredAt}
+            onChange={(event) => setMeasuredAt(event.target.value)}
+            required
+          />
+        </div>
+
+        <div className="row-inputs">
+          {type === 'blood_pressure' ? (
+            <>
+              <input
+                placeholder="Systolic"
+                inputMode="numeric"
+                value={values.systolic}
+                onChange={(event) => setValues({ ...values, systolic: event.target.value })}
+                required
+              />
+              <input
+                placeholder="Diastolic"
+                inputMode="numeric"
+                value={values.diastolic}
+                onChange={(event) => setValues({ ...values, diastolic: event.target.value })}
+                required
+              />
+            </>
+          ) : null}
+          {type === 'heart_rate' ? (
+            <input
+              placeholder="Heart rate"
+              inputMode="numeric"
+              value={values.heartRate}
+              onChange={(event) => setValues({ ...values, heartRate: event.target.value })}
+              required
+            />
+          ) : null}
+          {type === 'weight' ? (
+            <input
+              placeholder="Weight (kg)"
+              inputMode="decimal"
+              value={values.weightKg}
+              onChange={(event) => setValues({ ...values, weightKg: event.target.value })}
+              required
+            />
+          ) : null}
+          {type === 'spo2' ? (
+            <input
+              placeholder="SpO2 (%)"
+              inputMode="numeric"
+              value={values.spo2}
+              onChange={(event) => setValues({ ...values, spo2: event.target.value })}
+              required
+            />
+          ) : null}
+          {type === 'glucose' ? (
+            <input
+              placeholder="Glucose (mg/dL)"
+              inputMode="numeric"
+              value={values.glucoseMgDl}
+              onChange={(event) => setValues({ ...values, glucoseMgDl: event.target.value })}
+              required
+            />
+          ) : null}
+          <button type="submit" disabled={busy}>
+            {busy ? 'Saving…' : 'Add reading'}
+          </button>
+        </div>
+      </form>
+
+      <ul className="list">
+        {observations.map((observation) => (
+          <li key={observation.id} className="reading">
+            <span>{describe(observation)}</span>
+            <span className="muted">
+              {new Date(observation.measuredAt).toLocaleString()} · {observation.source}
+            </span>
+          </li>
+        ))}
+        {observations.length === 0 ? <li className="muted">No readings yet.</li> : null}
+      </ul>
+    </section>
+  );
+}

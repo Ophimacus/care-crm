@@ -1,0 +1,129 @@
+# Care CRM
+
+Multi-tenant care management CRM for **non-clinical** care coordination: CCM, RPM, BHI, PCM and APCM
+workflows. Licensed clinicians and client practices keep all medical judgment, care-plan approvals and
+final CPT billing sign-off.
+
+Monorepo layout:
+
+```
+packages/server   Express 5 + Mongoose 8 + TypeScript (API, contracts, adapters)
+packages/web      React 18 + Vite + TypeScript (coordination workspace)
+```
+
+## Separation of duties
+
+| The CRM does | The CRM does not |
+| --- | --- |
+| Outreach queues, task handoff, billing exception queues | Diagnose, treat or approve a care plan |
+| Monthly time capture and reconciliation | Decide what is billable |
+| Device and EHR data intake with bounds checks | Interpret a reading clinically |
+| Audit trail of every ePHI access | Store clinical notes as a system of record |
+
+## The four backend patterns
+
+### 1. Zod boundary guard (`src/middleware/validate.ts`)
+
+Every route declares its schemas. `safeParse` runs before any Mongoose call or service logic.
+
+```ts
+router.post(
+  '/',
+  requireRole('org_admin', 'care_coordinator'),
+  requireScope('patient/Patient.c'),
+  validate({ body: CreatePatientSchema }),
+  handler,
+);
+```
+
+- Unknown keys are rejected (`.strict()`), so a client cannot smuggle `tenantId` or `_id`.
+- Physiological bounds live in the contract: systolic 40–300, diastolic 20–200, SpO2 50–100,
+  weight 1–500 kg, glucose 10–1000 mg/dL, and diastolic must be below systolic.
+- `measuredAt` must be ISO-8601 with an offset, is normalised to a UTC `Date`, and cannot be in the
+  future or older than 365 days.
+- Failures return `400` with `{ error: { code: 'VALIDATION_FAILED', details: [{ path, message, code }] } }`.
+- Types come from the same schema: `export type CreatePatientInput = z.infer<typeof CreatePatientSchema>`.
+
+### 2. Tenant isolation from the token only
+
+`authenticate()` verifies the JWT and puts `tenantId` on `req.auth`. Every service takes that
+`tenantId` and adds it to the query filter. A cross-tenant id returns `404`, never `403`, so the API
+does not confirm that another practice's record exists.
+
+### 3. RBAC, MFA and an append-only audit trail
+
+- Roles: `org_admin`, `care_coordinator`, `clinician`, `billing`, `auditor`.
+- Scopes follow SMART-on-FHIR least privilege (`patient/Observation.rs`, `user/CarePlan.write`, ...).
+- A token minted without a second factor is rejected on every route (`REQUIRE_MFA=true`).
+- Every mutation and every patient read writes an `AuditLog` row. Only field **names** are stored,
+  never values, so the audit store holds no PHI. The write is awaited: an unlogged write fails.
+
+### 4. Governed integration layer (`src/integrations`)
+
+```
+vendor payload -> adapter.parse() -> canonical shape -> Zod guard -> Mongoose
+```
+
+- `fhirAdapter` reads FHIR R4 Bundles of `Observation` resources (LOINC codes).
+- `hl7Adapter` reads HL7 v2 `ORU^R01` messages (PID-3, OBX segments, OBX-4 grouping).
+- `deviceAdapter` reads the cellular gateway JSON and converts units.
+- Each adapter owns one vendor schema. A vendor change breaks one file, not the models or the UI.
+- Inbound webhooks are HMAC-SHA256 verified **before** the body schema runs, then deduplicated by
+  `(tenantId, source, eventId)` in `WebhookEvent`. A retried delivery cannot duplicate a reading.
+
+## API
+
+All routes are under `/api/v1` and need `Authorization: Bearer <token>` unless noted.
+
+| Method | Path | Roles |
+| --- | --- | --- |
+| POST | `/auth/login` (public) | — |
+| GET | `/auth/me` | any |
+| GET | `/patients` | any with `patient/Patient.rs` |
+| POST | `/patients` | org_admin, care_coordinator |
+| GET | `/patients/:id` | any with `patient/Patient.rs` |
+| PATCH | `/patients/:id` | org_admin, care_coordinator, clinician |
+| DELETE | `/patients/:id` (soft) | org_admin |
+| GET | `/patients/:patientId/observations` | any with `patient/Observation.rs` |
+| POST | `/patients/:patientId/observations` | org_admin, care_coordinator, clinician |
+| GET | `/tasks` | any with `user/Task.rs` |
+| POST | `/tasks` | org_admin, care_coordinator, clinician, billing |
+| PATCH | `/tasks/:id` | same as create |
+| GET | `/time-entries` | any with `user/TimeEntry.rs` |
+| POST | `/time-entries` | org_admin, care_coordinator, clinician |
+| POST | `/time-entries/:id/review` | org_admin, billing |
+| GET | `/audit-logs` | org_admin, auditor |
+| POST | `/integrations/:source/observations` (HMAC, not JWT) | — |
+| GET | `/healthz`, `/readyz` (public) | — |
+
+Task status changes follow an explicit state machine (`src/contracts/task.ts`). An illegal move
+returns `409` with the allowed next states.
+
+## Run it
+
+```bash
+npm install
+# MongoDB must be reachable at the URI in packages/server/.env
+npm run seed          # demo tenant, users, patients, tasks, readings
+npm run dev:server    # http://127.0.0.1:4000
+npm run dev:web       # http://127.0.0.1:5173
+```
+
+`npm run seed` prints the demo password, the TOTP secret and a current 6-digit code. Add the secret to
+any authenticator app, or set `REQUIRE_MFA=false` in `packages/server/.env` for local work.
+
+## Checks
+
+```bash
+npm run typecheck     # both packages
+npm run build         # tsc (server) + vite build (web)
+```
+
+## Production notes
+
+- Move `JWT_SECRET` to RS256 with a JWKS endpoint before EHR launch (SMART on FHIR).
+- Replace the in-process login limiter with a shared store.
+- Run MongoDB as a replica set and enable encryption at rest.
+- Ship `AuditLog` to write-once storage; keep the collection append-only.
+- Set `autoIndex` off (already done in production) and create indexes in a migration.
+- Add a BAA record per tenant (`Tenant.baaSignedAt`) before onboarding.
