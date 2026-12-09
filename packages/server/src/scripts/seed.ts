@@ -5,6 +5,7 @@ import { currentTotp } from '../lib/totp.js';
 import { Observation } from '../models/observation.js';
 import { Patient } from '../models/patient.js';
 import { Task } from '../models/task.js';
+import { TimeEntry } from '../models/timeEntry.js';
 import { Tenant } from '../models/tenant.js';
 import { User } from '../models/user.js';
 
@@ -219,6 +220,53 @@ async function main(): Promise<void> {
     }
   }
 
+  const timeEntryCount = await TimeEntry.countDocuments({ tenantId: tenant._id });
+  if (timeEntryCount === 0 && patientIds.length >= 3) {
+    const coordinator = await User.findOne({
+      tenantId: tenant._id,
+      email: 'coordinator@demo-clinic.test',
+    }).lean();
+    if (coordinator) {
+      await TimeEntry.create([
+        {
+          tenantId: tenant._id,
+          patientId: patientIds[0],
+          userId: coordinator._id,
+          program: 'CCM',
+          serviceDate: new Date('2026-11-18T00:00:00.000Z'),
+          billingMonth: '2026-11',
+          minutes: 22,
+          activity: 'care_coordination',
+          note: 'Reviewed the medication list with the patient.',
+          status: 'submitted',
+        },
+        {
+          tenantId: tenant._id,
+          patientId: patientIds[1],
+          userId: coordinator._id,
+          program: 'RPM',
+          serviceDate: new Date('2026-11-20T00:00:00.000Z'),
+          billingMonth: '2026-11',
+          minutes: 15,
+          activity: 'device_review',
+          note: 'Called the patient about the cuffed device reading gap.',
+          status: 'submitted',
+        },
+        {
+          tenantId: tenant._id,
+          patientId: patientIds[2],
+          userId: coordinator._id,
+          program: 'BHI',
+          serviceDate: new Date('2026-12-02T00:00:00.000Z'),
+          billingMonth: '2026-12',
+          minutes: 30,
+          activity: 'outreach',
+          status: 'submitted',
+        },
+      ]);
+    }
+  }
+
   const observationCount = await Observation.countDocuments({ tenantId: tenant._id });
   if (observationCount === 0 && patientIds.length > 0) {
     const now = Date.now();
@@ -258,6 +306,7 @@ async function main(): Promise<void> {
       tenant: tenant.slug,
       users: USERS.map((user) => user.email),
       patients: PATIENTS.length,
+      timeEntries: await TimeEntry.countDocuments({ tenantId: tenant._id }),
     },
     'seed complete',
   );
