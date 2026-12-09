@@ -99,12 +99,31 @@ All routes are under `/api/v1` and need `Authorization: Bearer <token>` unless n
 Task status changes follow an explicit state machine (`src/contracts/task.ts`). An illegal move
 returns `409` with the allowed next states.
 
+## Web workspace
+
+The React app is one screen of panels. Each panel shows only when the signed-in user has the scope
+for it, so the API rules also hold in the UI.
+
+| Panel | Endpoint | Visible to |
+| --- | --- | --- |
+| Patients | `/patients` | any with `patient/Patient.rs` |
+| Readings | `/patients/:id/observations` | any with `patient/Observation.rs` |
+| Work queue | `/tasks` | any with `user/Task.rs` |
+| Time entries | `/time-entries`, `/time-entries/:id/review` | any with `user/TimeEntry.rs`; approve and reject need org_admin or billing |
+| Audit log | `/audit-logs` | org_admin, auditor |
+
+The time entry panel filters by status through the API. A rejection needs a reason, because the
+coordinator must correct the entry. The audit panel is read-only and filters by record type.
+
+The visual rules, the design tokens and the [Impeccable](https://github.com/pbakaus/impeccable)
+workflow live in [`docs/UI-GUIDE.md`](docs/UI-GUIDE.md). Read it before you change a screen.
+
 ## Run it
 
 ```bash
 npm install
 npm run dev:db        # in-memory MongoDB on 127.0.0.1:27017, no install needed
-npm run seed          # demo tenant, users, patients, tasks, readings
+npm run seed          # demo tenant, users, patients, tasks, readings, submitted time entries
 npm run dev:server    # http://127.0.0.1:4000
 npm run dev:web       # http://127.0.0.1:5173
 ```
@@ -125,6 +144,7 @@ npm run lint          # ESLint, both packages
 npm run format:check  # Prettier
 npm run typecheck     # tsc, both packages, no emit
 npm run build         # tsc (server) + vite build (web)
+npm run ui:detect     # Impeccable design detector, no agent needed
 npm run e2e           # in-memory MongoDB, real seed, real API, database read-back
 ```
 

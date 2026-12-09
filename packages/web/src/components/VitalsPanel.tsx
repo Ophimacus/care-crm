@@ -112,28 +112,39 @@ export function VitalsPanel({ token, patient, onError }: Props) {
     return (
       <section className="card">
         <h2>Readings</h2>
-        <p className="muted">Select a patient to see readings.</p>
+        <p className="empty">
+          <strong>No patient selected</strong>
+          Select a patient in the list to see readings.
+        </p>
       </section>
     );
   }
 
   return (
     <section className="card">
-      <h2>
-        Readings · {patient.firstName} {patient.lastName}
-      </h2>
+      <div className="panel-head">
+        <h2>
+          {patient.firstName} {patient.lastName}
+        </h2>
+        <span className="count">Readings · {observations.length}</span>
+      </div>
 
       <form className="stack" onSubmit={submit}>
         <div className="row-inputs">
-          <select value={type} onChange={(event) => setType(event.target.value)}>
+          <select
+            aria-label="Reading type"
+            value={type}
+            onChange={(event) => setType(event.target.value)}
+          >
             {TYPES.map((option) => (
               <option key={option} value={option}>
-                {option.replace('_', ' ')}
+                {option.replace(/_/g, ' ')}
               </option>
             ))}
           </select>
           <input
             type="datetime-local"
+            aria-label="Measured at"
             value={measuredAt}
             onChange={(event) => setMeasuredAt(event.target.value)}
             required
@@ -145,6 +156,7 @@ export function VitalsPanel({ token, patient, onError }: Props) {
             <>
               <input
                 placeholder="Systolic"
+                aria-label="Systolic"
                 inputMode="numeric"
                 value={values.systolic}
                 onChange={(event) => setValues({ ...values, systolic: event.target.value })}
@@ -152,6 +164,7 @@ export function VitalsPanel({ token, patient, onError }: Props) {
               />
               <input
                 placeholder="Diastolic"
+                aria-label="Diastolic"
                 inputMode="numeric"
                 value={values.diastolic}
                 onChange={(event) => setValues({ ...values, diastolic: event.target.value })}
@@ -162,6 +175,7 @@ export function VitalsPanel({ token, patient, onError }: Props) {
           {type === 'heart_rate' ? (
             <input
               placeholder="Heart rate"
+              aria-label="Heart rate"
               inputMode="numeric"
               value={values.heartRate}
               onChange={(event) => setValues({ ...values, heartRate: event.target.value })}
@@ -171,6 +185,7 @@ export function VitalsPanel({ token, patient, onError }: Props) {
           {type === 'weight' ? (
             <input
               placeholder="Weight (kg)"
+              aria-label="Weight in kilograms"
               inputMode="decimal"
               value={values.weightKg}
               onChange={(event) => setValues({ ...values, weightKg: event.target.value })}
@@ -180,6 +195,7 @@ export function VitalsPanel({ token, patient, onError }: Props) {
           {type === 'spo2' ? (
             <input
               placeholder="SpO2 (%)"
+              aria-label="Oxygen saturation in percent"
               inputMode="numeric"
               value={values.spo2}
               onChange={(event) => setValues({ ...values, spo2: event.target.value })}
@@ -189,6 +205,7 @@ export function VitalsPanel({ token, patient, onError }: Props) {
           {type === 'glucose' ? (
             <input
               placeholder="Glucose (mg/dL)"
+              aria-label="Glucose in milligrams per deciliter"
               inputMode="numeric"
               value={values.glucoseMgDl}
               onChange={(event) => setValues({ ...values, glucoseMgDl: event.target.value })}
@@ -210,7 +227,12 @@ export function VitalsPanel({ token, patient, onError }: Props) {
             </span>
           </li>
         ))}
-        {observations.length === 0 ? <li className="muted">No readings yet.</li> : null}
+        {observations.length === 0 ? (
+          <li className="empty">
+            <strong>No readings yet</strong>
+            Add the first reading above.
+          </li>
+        ) : null}
       </ul>
     </section>
   );

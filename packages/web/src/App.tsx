@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
+import { AuditLogPanel } from './components/AuditLogPanel';
 import { LoginPanel } from './components/LoginPanel';
 import { PatientPanel } from './components/PatientPanel';
 import { TaskPanel } from './components/TaskPanel';
+import { TimeEntryPanel } from './components/TimeEntryPanel';
 import { VitalsPanel } from './components/VitalsPanel';
 import type { Patient, Session, Task } from './types';
 
 const SESSION_KEY = 'care-crm-session';
+
+const REVIEW_ROLES = ['org_admin', 'billing'];
 
 const readSession = (): Session | null => {
   const raw = sessionStorage.getItem(SESSION_KEY);
@@ -26,6 +30,12 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   const selectedPatient = patients.find((patient) => patient.id === selectedPatientId) ?? null;
+
+  const canReadTimeEntries = Boolean(session?.user.scopes.includes('user/TimeEntry.rs'));
+  const canReviewTimeEntries = Boolean(
+    session?.user.roles.some((role) => REVIEW_ROLES.includes(role)),
+  );
+  const canReadAuditLogs = Boolean(session?.user.scopes.includes('user/AuditLog.rs'));
 
   const refresh = useCallback(async (active: Session) => {
     try {
@@ -56,27 +66,45 @@ export function App() {
     setPatients([]);
     setTasks([]);
     setSelectedPatientId(null);
+    setError(null);
   };
 
   if (!session) return <LoginPanel onLogin={handleLogin} />;
 
   return (
     <div className="shell">
+      <a className="skip-link" href="#workspace">
+        Skip to workspace
+      </a>
+
       <header className="topbar">
-        <div>
+        <div className="brand">
           <h1>Care CRM</h1>
-          <p className="muted">
-            {session.user.displayName} · {session.user.tenantSlug} · {session.user.roles.join(', ')}
-          </p>
+          <p>{session.user.displayName}</p>
         </div>
-        <button type="button" className="ghost" onClick={handleLogout}>
-          Sign out
-        </button>
+        <div className="identity">
+          <span className="chip">{session.user.tenantSlug}</span>
+          {session.user.roles.map((role) => (
+            <span key={role} className="chip">
+              {role.replace(/_/g, ' ')}
+            </span>
+          ))}
+          <button type="button" className="ghost" onClick={handleLogout}>
+            Sign out
+          </button>
+        </div>
       </header>
 
-      {error ? <p className="banner error">{error}</p> : null}
+      {error ? (
+        <div className="banner error" role="alert">
+          <p>{error}</p>
+          <button type="button" className="ghost small" onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
 
-      <main className="grid">
+      <main className="grid" id="workspace">
         <PatientPanel
           token={session.token}
           patients={patients}
@@ -92,6 +120,15 @@ export function App() {
           onChanged={() => void refresh(session)}
           onError={setError}
         />
+        {canReadTimeEntries ? (
+          <TimeEntryPanel
+            token={session.token}
+            patients={patients}
+            canReview={canReviewTimeEntries}
+            onError={setError}
+          />
+        ) : null}
+        {canReadAuditLogs ? <AuditLogPanel token={session.token} onError={setError} /> : null}
       </main>
     </div>
   );

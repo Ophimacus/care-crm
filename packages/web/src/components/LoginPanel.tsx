@@ -32,13 +32,18 @@ export function LoginPanel({ onLogin }: Props) {
   return (
     <div className="login">
       <form className="card" onSubmit={submit}>
-        <h1>Care CRM</h1>
-        <p className="muted">Care coordination workspace. MFA is required.</p>
+        <div>
+          <h1>Care CRM</h1>
+          <p className="muted">Care coordination workspace. MFA is required.</p>
+        </div>
 
         <label>
           Practice
           <input
             value={tenantSlug}
+            autoComplete="organization"
+            autoCapitalize="none"
+            spellCheck={false}
             onChange={(event) => setTenantSlug(event.target.value)}
             required
           />
@@ -48,6 +53,9 @@ export function LoginPanel({ onLogin }: Props) {
           <input
             type="email"
             value={email}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
             onChange={(event) => setEmail(event.target.value)}
             required
           />
@@ -57,6 +65,7 @@ export function LoginPanel({ onLogin }: Props) {
           <input
             type="password"
             value={password}
+            autoComplete="current-password"
             onChange={(event) => setPassword(event.target.value)}
             minLength={12}
             required
@@ -66,14 +75,23 @@ export function LoginPanel({ onLogin }: Props) {
           6-digit code
           <input
             inputMode="numeric"
+            autoComplete="one-time-code"
             pattern="\d{6}"
             value={mfaCode}
             onChange={(event) => setMfaCode(event.target.value)}
             placeholder="123456"
+            aria-describedby="mfa-hint"
           />
         </label>
+        <p className="hint" id="mfa-hint">
+          Code from your authenticator app.
+        </p>
 
-        {error ? <p className="banner error">{error}</p> : null}
+        {error ? (
+          <p className="banner error" role="alert">
+            {error}
+          </p>
+        ) : null}
 
         <button type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}

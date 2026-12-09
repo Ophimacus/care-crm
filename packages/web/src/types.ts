@@ -63,6 +63,37 @@ export interface Observation {
   createdAt: string;
 }
 
+export interface TimeEntry {
+  id: string;
+  patientId: string;
+  userId: string;
+  program: string;
+  serviceDate: string;
+  billingMonth: string;
+  minutes: number;
+  activity: string;
+  note?: string;
+  status: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewReason?: string;
+  createdAt: string;
+}
+
+/** Read-only view of the append-only audit trail. */
+export interface AuditLogEntry {
+  id: string;
+  actorId?: string;
+  actorRoles: string[];
+  action: string;
+  resourceType: string;
+  resourceId?: string;
+  changedFields: string[];
+  outcome: string;
+  requestId?: string;
+  at: string;
+}
+
 export interface TaskNote {
   body: string;
   authorId: string;

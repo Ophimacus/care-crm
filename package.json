@@ -15,6 +15,7 @@
     "build": "npm run build --workspace packages/server && npm run build --workspace packages/web",
     "typecheck": "npm run typecheck --workspace packages/server && npm run typecheck --workspace packages/web",
     "lint": "eslint .",
+    "ui:detect": "npx --yes impeccable detect packages/web/src",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "e2e": "npm run e2e --workspace packages/server",

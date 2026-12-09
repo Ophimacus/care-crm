@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import type { Task } from '../types';
+import { StatusPill } from './StatusPill';
 
 interface Props {
   token: string;
@@ -27,15 +28,21 @@ export function TaskPanel({ token, tasks, onChanged, onError }: Props) {
 
   return (
     <section className="card">
-      <h2>Work queue</h2>
+      <div className="panel-head">
+        <h2>Work queue</h2>
+        <span className="count">{tasks.length} tasks</span>
+      </div>
       <ul className="list">
         {tasks.map((task) => (
           <li key={task.id} className="task">
             <div>
               <strong>{task.title}</strong>
               <p className="muted">
-                {task.type.replace('_', ' ')} · {task.priority} · {task.status}
-                {task.dueAt ? ` · due ${new Date(task.dueAt).toLocaleDateString()}` : ''}
+                <span>{task.type.replace(/_/g, ' ')}</span>
+                <span>·</span>
+                <span>{task.priority} priority</span>
+                <StatusPill value={task.status} />
+                {task.dueAt ? <span>· due {new Date(task.dueAt).toLocaleDateString()}</span> : null}
               </p>
               {task.description ? <p>{task.description}</p> : null}
             </div>
@@ -62,7 +69,12 @@ export function TaskPanel({ token, tasks, onChanged, onError }: Props) {
             </div>
           </li>
         ))}
-        {tasks.length === 0 ? <li className="muted">No open tasks.</li> : null}
+        {tasks.length === 0 ? (
+          <li className="empty">
+            <strong>Queue is empty</strong>
+            New tasks from the care team show up here.
+          </li>
+        ) : null}
       </ul>
     </section>
   );

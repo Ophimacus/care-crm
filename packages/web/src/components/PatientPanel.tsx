@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { api, type CreatePatientPayload } from '../api';
 import type { Patient } from '../types';
+import { StatusPill } from './StatusPill';
 
 interface Props {
   token: string;
@@ -63,10 +64,15 @@ export function PatientPanel({
 
   return (
     <section className="card">
-      <h2>Patients</h2>
+      <div className="panel-head">
+        <h2>Patients</h2>
+        <span className="count">{visible.length} shown</span>
+      </div>
       <input
+        type="search"
         className="search"
         placeholder="Search name or MRN"
+        aria-label="Search patients by name or MRN"
         value={search}
         onChange={(event) => setSearch(event.target.value)}
       />
@@ -77,18 +83,24 @@ export function PatientPanel({
             <button
               type="button"
               className={patient.id === selectedPatientId ? 'row selected' : 'row'}
+              aria-pressed={patient.id === selectedPatientId}
               onClick={() => onSelect(patient.id)}
             >
               <span>
                 {patient.lastName}, {patient.firstName}
               </span>
               <span className="muted">
-                {patient.mrn} · {patient.program} · {patient.status}
+                {patient.mrn} · {patient.program} · <StatusPill value={patient.status} />
               </span>
             </button>
           </li>
         ))}
-        {visible.length === 0 ? <li className="muted">No patients match.</li> : null}
+        {visible.length === 0 ? (
+          <li className="empty">
+            <strong>{search ? 'No match' : 'No patients yet'}</strong>
+            {search ? 'Try another name or MRN.' : 'Add the first patient below.'}
+          </li>
+        ) : null}
       </ul>
 
       <form className="stack" onSubmit={submit}>
@@ -96,18 +108,24 @@ export function PatientPanel({
         <div className="row-inputs">
           <input
             placeholder="MRN"
+            aria-label="Medical record number"
+            autoComplete="off"
             value={form.mrn}
             onChange={(event) => setForm({ ...form, mrn: event.target.value })}
             required
           />
           <input
             placeholder="First name"
+            aria-label="First name"
+            autoComplete="off"
             value={form.firstName}
             onChange={(event) => setForm({ ...form, firstName: event.target.value })}
             required
           />
           <input
             placeholder="Last name"
+            aria-label="Last name"
+            autoComplete="off"
             value={form.lastName}
             onChange={(event) => setForm({ ...form, lastName: event.target.value })}
             required
@@ -116,11 +134,13 @@ export function PatientPanel({
         <div className="row-inputs">
           <input
             type="date"
+            aria-label="Date of birth"
             value={form.dateOfBirth}
             onChange={(event) => setForm({ ...form, dateOfBirth: event.target.value })}
             required
           />
           <select
+            aria-label="Care program"
             value={form.program}
             onChange={(event) => setForm({ ...form, program: event.target.value })}
           >

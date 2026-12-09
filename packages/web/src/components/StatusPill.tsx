@@ -1,0 +1,25 @@
+type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'neutral';
+
+const TONES: Record<string, Tone> = {
+  active: 'ok',
+  approved: 'ok',
+  done: 'ok',
+  success: 'ok',
+  discharged: 'neutral',
+  open: 'neutral',
+  submitted: 'info',
+  in_progress: 'info',
+  pending: 'warn',
+  blocked: 'warn',
+  on_hold: 'warn',
+  rejected: 'bad',
+  failed: 'bad',
+  denied: 'bad',
+  error: 'bad',
+};
+
+/** A short, quiet label for a state value. Text only, no animation. */
+export function StatusPill({ value }: { value: string }) {
+  const tone = TONES[value] ?? 'neutral';
+  return <span className={`pill ${tone}`}>{value.replace(/_/g, ' ')}</span>;
+}

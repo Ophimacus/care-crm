@@ -1,0 +1,167 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import type { Patient, TimeEntry } from '../types';
+import { StatusPill } from './StatusPill';
+
+interface Props {
+  token: string;
+  patients: Patient[];
+  /** Only org_admin and billing may decide an entry. */
+  canReview: boolean;
+  onError: (message: string | null) => void;
+}
+
+const patientLabel = (patients: Patient[], patientId: string): string => {
+  const patient = patients.find((item) => item.id === patientId);
+  return patient ? `${patient.lastName}, ${patient.firstName}` : 'Patient not loaded';
+};
+
+export function TimeEntryPanel({ token, patients, canReview, onError }: Props) {
+  const [status, setStatus] = useState('submitted');
+  const [entries, setEntries] = useState<TimeEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [rejectId, setRejectId] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const page = await api.listTimeEntries(token, status === 'all' ? undefined : status);
+      setEntries(page.data);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not load time entries');
+    } finally {
+      setLoading(false);
+    }
+  }, [token, status, onError]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const totalMinutes = entries.reduce((sum, entry) => sum + entry.minutes, 0);
+
+  const review = async (entry: TimeEntry, decision: 'approve' | 'reject', text?: string) => {
+    setBusyId(entry.id);
+    onError(null);
+    try {
+      await api.reviewTimeEntry(token, entry.id, {
+        decision,
+        ...(text && text.trim() ? { reason: text.trim() } : {}),
+      });
+      setRejectId(null);
+      setReason('');
+      await load();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not review the entry');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <section className="card">
+      <div className="panel-head">
+        <h2>Time entries</h2>
+        <select
+          aria-label="Filter time entries by status"
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+        >
+          <option value="submitted">Submitted</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="all">All</option>
+        </select>
+      </div>
+
+      <p className="count" aria-live="polite">
+        {entries.length} entries · {totalMinutes} minutes
+      </p>
+
+      <ul className="list" aria-busy={loading}>
+        {entries.map((entry) => (
+          <li key={entry.id} className="entry">
+            <div>
+              <strong>
+                {patientLabel(patients, entry.patientId)} · {entry.minutes} min
+              </strong>
+              <p className="muted">
+                <span>{entry.serviceDate}</span>
+                <span>·</span>
+                <span>{entry.program}</span>
+                <span>·</span>
+                <span>{entry.activity.replace(/_/g, ' ')}</span>
+                <StatusPill value={entry.status} />
+                {entry.reviewedAt ? (
+                  <span>· reviewed {new Date(entry.reviewedAt).toLocaleDateString()}</span>
+                ) : null}
+              </p>
+              {entry.note ? <p>{entry.note}</p> : null}
+              {entry.reviewReason ? <p className="muted">Reason: {entry.reviewReason}</p> : null}
+            </div>
+
+            {canReview && entry.status === 'submitted' ? (
+              <div className="actions">
+                <button
+                  type="button"
+                  disabled={busyId === entry.id}
+                  onClick={() => void review(entry, 'approve')}
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busyId === entry.id}
+                  onClick={() => {
+                    setRejectId(rejectId === entry.id ? null : entry.id);
+                    setReason('');
+                  }}
+                >
+                  Reject
+                </button>
+              </div>
+            ) : null}
+
+            {canReview && rejectId === entry.id ? (
+              <div className="row-inputs">
+                <input
+                  placeholder="Reason for rejection (required)"
+                  aria-label="Reason for rejection"
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={busyId === entry.id || reason.trim().length < 3}
+                  onClick={() => void review(entry, 'reject', reason)}
+                >
+                  Confirm reject
+                </button>
+              </div>
+            ) : null}
+          </li>
+        ))}
+        {loading ? (
+          <li className="empty">
+            <strong>Loading entries…</strong>
+          </li>
+        ) : null}
+        {!loading && entries.length === 0 ? (
+          <li className="empty">
+            <strong>Nothing {status === 'all' ? 'here' : `in ${status}`}</strong>
+            Coordinators submit entries, then billing reviews them here.
+          </li>
+        ) : null}
+      </ul>
+
+      {!canReview ? (
+        <p className="hint">
+          Billing approves or rejects entries. This account can only read them.
+        </p>
+      ) : null}
+    </section>
+  );
+}

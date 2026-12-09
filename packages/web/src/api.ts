@@ -1,4 +1,4 @@
-import type { Observation, Page, Patient, Session, Task } from './types';
+import type { AuditLogEntry, Observation, Page, Patient, Session, Task, TimeEntry } from './types';
 
 const BASE = '/api/v1';
 
@@ -95,6 +95,29 @@ export const api = {
       token,
       body: payload,
     }),
+
+  listTimeEntries: (token: string, status?: string) =>
+    request<Page<TimeEntry>>(
+      `/time-entries?limit=50${status ? `&status=${encodeURIComponent(status)}` : ''}`,
+      { token },
+    ),
+
+  reviewTimeEntry: (
+    token: string,
+    entryId: string,
+    payload: { decision: 'approve' | 'reject'; reason?: string },
+  ) =>
+    request<{ data: TimeEntry }>(`/time-entries/${entryId}/review`, {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  listAuditLogs: (token: string, resourceType?: string) =>
+    request<Page<AuditLogEntry>>(
+      `/audit-logs?limit=50${resourceType ? `&resourceType=${encodeURIComponent(resourceType)}` : ''}`,
+      { token },
+    ),
 
   listTasks: (token: string) => request<Page<Task>>('/tasks?limit=50', { token }),
 
