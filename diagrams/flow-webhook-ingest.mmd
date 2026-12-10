@@ -1,0 +1,17 @@
+flowchart TD
+    A["Vendor sends POST /integrations/:source/observations"] --> B["Webhook rate limit"]
+    B --> C{"HMAC-SHA256 signature<br/>valid on raw body?"}
+    C -- no --> X1["401 SIGNATURE_INVALID"]
+    C -- yes --> D["Zod envelope<br/>(tenantSlug, eventId, payload)"]
+    D --> E{"Tenant active + BAA signed?"}
+    E -- no --> X2["401 / 403 BAA_REQUIRED"]
+    E -- yes --> F{"WebhookEvent already<br/>processed for eventId?"}
+    F -- yes --> G["200 { status: duplicate } — no re-ingest"]
+    F -- no --> H["adapter.parse(payload)<br/>FHIR R4 · HL7 ORU · device JSON"]
+    H --> I["CanonicalObservation per item<br/>Zod guard (bounds, ISO measuredAt)"]
+    I --> J["Claim idempotency:<br/>promote failed→processed or insert"]
+    J --> K["ingestObservations()<br/>patients by MRN → bulk upsert<br/>(tenantId, source, externalId)"]
+    K --> L["Audit 'ingest' row (field names only)"]
+    L --> M["202 { inserted, duplicates,<br/>unmatchedPatients, rejected[] }"]
+    H -- parse throws --> N["Record WebhookEvent status=failed<br/>sender may retry corrected payload"]
+    I -.-> N

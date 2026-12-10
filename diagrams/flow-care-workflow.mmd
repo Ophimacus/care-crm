@@ -1,0 +1,14 @@
+flowchart TD
+    A["Patient enrolled in program<br/>CCM / RPM / BHI / PCM / APCM"] --> B{"Consent recorded?"}
+    B -- no --> C["Consent-missing exception<br/>on Today until recorded"]
+    B -- yes --> D["Today queue: overdue / blocked / due-soon tasks"]
+    D --> E["Coordinator works task<br/>Start, Block/resume, Complete"]
+    E --> F["Handoff notes appended<br/>author + timestamp"]
+    F --> G["Readings arrive (manual / device / FHIR / HL7)<br/>operational flags only — no clinical judgment"]
+    G --> H["Staff log time (minutes, activity, service date)"]
+    H --> I{"Billing review"}
+    I -- "Approve (two-step)" --> J["Entry approved"]
+    I -- "Reject (reason required)" --> K["Coordinator corrects<br/>and resubmits"]
+    J --> L["Monthly minutes vs program guide<br/>(final CPT sign-off stays with practice)"]
+    K --> H
+    L --> M["Audit trail: every step<br/>hash-chained, exportable, verifiable"]

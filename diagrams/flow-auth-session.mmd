@@ -1,0 +1,18 @@
+flowchart TD
+    A["POST /auth/login<br/>tenantSlug + email + password + mfaCode"] --> B{"Tenant active<br/>and BAA signed?"}
+    B -- no --> X1["401 / 403 BAA_REQUIRED + audit login_failed"]
+    B -- yes --> C{"User exists, active,<br/>scrypt password OK?"}
+    C -- no --> X2["401 Invalid credentials<br/>+ audit login_failed + rate limit"]
+    C -- yes --> D{"mfaEnabled?"}
+    D -- no --> I["Issue tokens, amr = [pwd]<br/>(routes then reject: MFA_REQUIRED)"]
+    D -- yes --> E{"TOTP step claim (CAS on lastTotpStep)<br/>OR live email OTP consume?"}
+    E -- no --> X3["401 + audit login_failed"]
+    E -- yes --> I
+    I --> J["Access JWT 15 min (roles+scopes frozen)<br/>+ rotating refresh token (new family)"]
+    J --> K["App calls APIs → 401 on expiry"]
+    K --> L["Single-flight silent refresh<br/>POST /auth/refresh"]
+    L --> M{"Refresh token valid<br/>and unused?"}
+    M -- yes --> N["Rotate: revoke old, issue new pair<br/>retry original request once"]
+    M -- no, replay detected --> O["Revoke ENTIRE token family<br/>force re-login"]
+    M -- no, expired/revoked --> P["Session ended → login screen"]
+    J --> Q["Logout: revoke refresh family<br/>access JWT expires naturally (≤15 min)"]
