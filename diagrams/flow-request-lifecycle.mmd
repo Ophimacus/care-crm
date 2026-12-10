@@ -1,0 +1,15 @@
+flowchart TD
+    A["Client (React web / EHR app / device gateway)"] --> B["Rate limit<br/>apiLimiter · loginLimiter · webhookLimiter"]
+    B --> C{"Route needs auth?"}
+    C -- "public (login, health, well-known)" --> H
+    C -- "protected /api/v1/*" --> D["authenticate()<br/>JWT verify + MFA (amr) check"]
+    D -- fail --> X1["401 / 403 MFA_REQUIRED"]
+    D --> E{"requireRole + requireScope pass?"}
+    E -- no --> X2["403 FORBIDDEN"]
+    E -- yes --> F["validate() — Zod safeParse<br/>body / query / params (.strict)"]
+    F -- invalid --> X3["400 VALIDATION_FAILED with field details"]
+    F -- valid --> G["Service layer<br/>tenantId from token in every filter"]
+    G --> I[("MongoDB<br/>Mongoose models")]
+    I --> J["recordAudit() — awaited<br/>field names only, hash-chained"]
+    J --> K["200 / 201 { data }"]
+    H --> G

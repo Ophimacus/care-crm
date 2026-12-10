@@ -1,0 +1,191 @@
+erDiagram
+    TENANT ||--o{ USER : "has (tenantId)"
+    TENANT ||--o{ PATIENT : "has (tenantId)"
+    TENANT ||--o{ OBSERVATION : "has (tenantId)"
+    TENANT ||--o{ TASK : "has (tenantId)"
+    TENANT ||--o{ TIME_ENTRY : "has (tenantId)"
+    TENANT ||--o{ AUDIT_LOG : "has (tenantId)"
+    TENANT ||--o{ WEBHOOK_EVENT : "has (tenantId)"
+    TENANT ||--o{ OTP_CHALLENGE : "has (tenantId)"
+    TENANT ||--o{ REFRESH_TOKEN : "has (tenantId)"
+    TENANT ||--o{ AUTH_CODE : "has (tenantId)"
+    USER ||--o{ PATIENT : "primaryClinicianId (optional)"
+    PATIENT ||--o{ OBSERVATION : "patientId"
+    PATIENT ||--o{ TASK : "patientId"
+    PATIENT ||--o{ TIME_ENTRY : "patientId"
+    USER ||--o{ TASK : "createdBy, assigneeId, note author"
+    USER ||--o{ TIME_ENTRY : "userId (logger), reviewedBy (reviewer)"
+    USER ||--o{ OBSERVATION : "recordedBy (optional)"
+    USER ||--o{ AUDIT_LOG : "actorId (optional)"
+    USER ||--o{ OTP_CHALLENGE : "userId"
+    USER ||--o{ REFRESH_TOKEN : "userId (familyId groups rotation)"
+    USER ||--o{ AUTH_CODE : "userId"
+    OAUTH_CLIENT ||--o{ AUTH_CODE : "clientId (logical)"
+    PATIENT ||--o{ AUTH_CODE : "launchPatientId (optional)"
+    TASK ||--|{ TASK_NOTE : "notes[] embedded subdocs"
+
+    TENANT {
+        ObjectId _id PK
+        string slug UK "unique, login key"
+        string name
+        string status "active | suspended"
+        string timezone
+        datetime baaSignedAt "BAA gate: null = blocked"
+    }
+    USER {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        string email "UK per tenant"
+        string displayName
+        string roles "array enum, min 1"
+        string scopes "array, derived from roles"
+        string passwordHash "scrypt, select:false"
+        string mfaSecret "TOTP base32, select:false"
+        int lastTotpStep "replay guard, select:false"
+        bool mfaEnabled
+        string status "active | disabled"
+        datetime lastLoginAt
+    }
+    PATIENT {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        string mrn "UK per tenant"
+        string firstName
+        string lastName
+        date dateOfBirth
+        string phone
+        string email
+        string program "CCM RPM BHI PCM APCM"
+        string status "enrolled | paused | discharged"
+        ObjectId primaryClinicianId FK "optional"
+        datetime ccmConsentAt "consent subdoc"
+        datetime rpmConsentAt "consent subdoc"
+        datetime bhiConsentAt "consent subdoc"
+        datetime archivedAt "soft delete"
+    }
+    OBSERVATION {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        ObjectId patientId FK
+        string type "blood_pressure heart_rate weight spo2 glucose"
+        datetime measuredAt
+        int systolic "40-300, optional"
+        int diastolic "20-200, optional, < systolic"
+        int heartRate "optional"
+        float weightKg "optional"
+        int spo2 "optional"
+        int glucoseMgDl "optional"
+        string source "manual device ehr_fhir ehr_hl7v2"
+        string deviceId "optional"
+        string externalId "UK per tenant+source (partial)"
+        ObjectId recordedBy FK "optional"
+    }
+    TASK {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        ObjectId patientId FK
+        string type "outreach care_plan_review billing_exception time_reconciliation"
+        string title
+        string description "optional"
+        string status "open in_progress blocked done cancelled"
+        string priority "low normal high urgent"
+        ObjectId assigneeId FK "optional"
+        datetime dueAt "optional"
+        ObjectId createdBy FK
+        datetime closedAt "set on done/cancelled"
+    }
+    TASK_NOTE {
+        string body "embedded in TASK.notes[], no _id"
+        ObjectId authorId FK
+        datetime at
+    }
+    TIME_ENTRY {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        ObjectId patientId FK
+        ObjectId userId FK "logger"
+        string program
+        date serviceDate "date only, not log time"
+        string billingMonth "YYYY-MM index key"
+        int minutes "1-240"
+        string activity "outreach care_coordination education device_review documentation"
+        string note "optional"
+        string status "draft submitted approved rejected"
+        ObjectId reviewedBy FK "optional"
+        datetime reviewedAt "optional"
+        string reviewReason "required when rejected"
+    }
+    AUDIT_LOG {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        ObjectId actorId FK "optional, null = system"
+        string actorRoles "array snapshot"
+        string action "create read update delete login login_failed token_refresh logout otp_request ingest review"
+        string resourceType "patient observation task time_entry user tenant session webhook"
+        string resourceId "optional"
+        string changedFields "array of NAMES, never values"
+        string outcome "success | failure"
+        string ip "optional"
+        string requestId "optional"
+        int seq "UK per tenant (partial), monotonic"
+        string prevHash "SHA-256 chain"
+        string entryHash "SHA-256 chain"
+        datetime createdAt "no updatedAt: append-only"
+    }
+    WEBHOOK_EVENT {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        string source "fhir hl7v2 device"
+        string eventId "UK per tenant+source"
+        string payloadHash "dedupe evidence"
+        string status "processed | failed | duplicate"
+        int observationCount
+        string error "optional, truncated"
+    }
+    OTP_CHALLENGE {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        ObjectId userId FK
+        string codeHash "HMAC only, never the code"
+        datetime expiresAt "TTL index"
+        int attempts "lockout at 5"
+        datetime consumedAt "single use"
+    }
+    REFRESH_TOKEN {
+        ObjectId _id PK
+        ObjectId tenantId FK
+        ObjectId userId FK
+        string familyId "rotation family"
+        string tokenHash "UK, HMAC only"
+        string amr "auth methods array"
+        datetime expiresAt "TTL index"
+        datetime revokedAt "optional"
+        string replacedByHash "rotation link"
+    }
+    OAUTH_CLIENT {
+        ObjectId _id PK
+        string clientId UK "SMART app id"
+        string name
+        string redirectUris "exact-match array"
+        string allowedScopes "array"
+        bool confidential
+        string status "active | disabled"
+    }
+    AUTH_CODE {
+        ObjectId _id PK
+        string codeHash UK "HMAC only"
+        string clientId "logical FK to OAUTH_CLIENT"
+        ObjectId tenantId FK
+        ObjectId userId FK
+        ObjectId launchPatientId FK "optional SMART launch context"
+        string redirectUri
+        string scopes "granted array"
+        string codeChallenge "PKCE S256"
+        datetime expiresAt "TTL index, single use"
+        datetime consumedAt "optional"
+    }
+    RATE_LIMIT_BUCKET {
+        string key PK "UK, limiter:identity composite"
+        int count
+        datetime resetAt "TTL index"
+    }

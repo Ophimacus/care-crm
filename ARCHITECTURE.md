@@ -3,7 +3,8 @@
 **Read this first.** One document that names every file that matters, the core
 functions inside it, and why they exist. For run instructions see
 [`HOW-TO-START.md`](HOW-TO-START.md); for the API table see [`README.md`](README.md);
-for presentation material see [`presentation/`](presentation/).
+for presentation material see [`presentation/`](presentation/); for the ERD and
+flowcharts (with rendered PNGs) see [`DIAGRAMS.md`](DIAGRAMS.md).
 
 ---
 
