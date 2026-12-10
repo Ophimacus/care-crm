@@ -52,7 +52,7 @@ Per-image detail lives in [`CONTEXT.md`](CONTEXT.md). Bracketed text is directio
 3. Today → open any task's patient → Vitals: add a reading (e.g. 129/79) → see the row with previous-value comparison.
 4. Tasks → create a task with tomorrow's due date → Start it → add a handoff note.
 5. Time entries → log 15 minutes → as billing (second browser profile), two-step Approve.
-6. Audit log → filter `time_entry` → point at the seven rows you just created.
+6. Audit log → filter `time_entry` → point at the create/review rows you just made (newest first).
 
 Fallback if the live stack fails: walk the screenshots in order — nothing in this script depends on unrecorded state.
 
