@@ -1,9 +1,33 @@
 # Care CRM — Presentation Screenshots & Browser Test Record
 
+All images live in [`images/`](images/) next to this file. Filenames below
+(`01-login.jpeg` … `12-patients-narrow400.jpeg`) refer to that folder.
+
 Captured by browser automation against the running local stack
 (`dev:db` + `dev:server` :4000 + `dev:web` :5173 + Maildev :1080) on the
 `feat/ui-ux-redesign-v1.1` branch. Demo tenant `demo-clinic`, seeded demo
 data plus clearly-labeled QA entries created during testing (see Data notes).
+Counts shown in screenshots (tasks, minutes, audit rows) are as-of capture.
+
+## File integrity audit (2026-12-10)
+
+Re-audited before packaging: all 12 files are valid JPEGs, and every image
+referenced below exists on disk (no missing or orphan files).
+
+| File | Size | Dimensions |
+|---|---|---|
+| `images/01-login.jpeg` | 26 KB | 1000×700 |
+| `images/02-today-admin.jpeg` | 69 KB | 1000×700 |
+| `images/03-patients-search.jpeg` | 41 KB | 1000×700 |
+| `images/04-patient-detail.jpeg` | 64 KB | 1000×700 |
+| `images/05-vitals.jpeg` | 73 KB | 1000×700 |
+| `images/06-tasks.jpeg` | 67 KB | 1000×700 |
+| `images/07-time-submitted.jpeg` | 63 KB | 1000×700 |
+| `images/08-time-rejected.jpeg` | 65 KB | 1000×700 |
+| `images/09-audit-log.jpeg` | 74 KB | 1000×700 |
+| `images/10-accounts.jpeg` | 52 KB | 1000×700 |
+| `images/11-today-coordinator.jpeg` | 68 KB | 1000×700 |
+| `images/12-patients-narrow400.jpeg` | 79 KB | 1248×889 (full capture; app occupies left ~400px — crop before projecting) |
 
 ## Browser test results (this run)
 
