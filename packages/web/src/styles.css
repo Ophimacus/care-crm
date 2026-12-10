@@ -192,15 +192,6 @@ p {
   white-space: nowrap;
 }
 
-/* Grid of panels */
-
-.grid {
-  display: grid;
-  gap: var(--s-4);
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  align-items: start;
-}
-
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -230,6 +221,13 @@ p {
 
 .panel-head .count {
   font-weight: 500;
+}
+
+.page-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
 }
 
 /* Login */
@@ -354,7 +352,7 @@ button.danger:hover:not(:disabled) {
 }
 
 button.small {
-  min-height: 28px;
+  min-height: 32px;
   padding: 3px var(--s-2);
   font-size: var(--text-xs);
 }
@@ -380,15 +378,13 @@ button.small {
 
 /* Lists: flat rows with dividers, no nested cards */
 
+/* Lists scroll with the page — no nested scroll regions. */
 .list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  max-height: 340px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 
 .list > li + li {
@@ -477,6 +473,40 @@ button.small {
   gap: var(--s-2);
   flex-wrap: wrap;
   align-items: center;
+}
+
+/* Role picker (account creation) */
+.role-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.role-picker legend {
+  padding: 0 var(--s-1);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.role-option {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 32px;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.role-option input {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  accent-color: var(--accent);
 }
 
 /* Status pill */
@@ -633,6 +663,27 @@ button.small {
   box-shadow: var(--shadow);
 }
 
+.rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rail-group + .rail-group {
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+
+.rail-group-label {
+  padding: 0 var(--s-3) var(--s-1);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .rail-item {
   display: flex;
   align-items: center;
@@ -674,6 +725,8 @@ button.small {
 
 .workspace {
   min-width: 0;
+  /* Keep skip-link/keyboard focus targets clear of the sticky top bar. */
+  scroll-margin-top: calc(var(--s-5) * 3);
 }
 
 /* Today: stat strip, attention rows, minute meters */
@@ -793,11 +846,6 @@ button.small {
     margin-left: auto;
   }
 
-  .grid {
-    grid-template-columns: 1fr;
-    gap: var(--s-3);
-  }
-
   .layout {
     grid-template-columns: 1fr;
   }
@@ -806,6 +854,24 @@ button.small {
     position: static;
     flex-direction: row;
     flex-wrap: wrap;
+  }
+
+  .rail-group {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-basis: 100%;
+    width: 100%;
+  }
+
+  .rail-group-label {
+    flex-basis: 100%;
+    padding-bottom: 0;
+  }
+
+  .rail-group + .rail-group {
+    margin-top: var(--s-2);
+    padding-top: var(--s-2);
   }
 
   .rail-item {

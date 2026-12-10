@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, type CreatePatientPayload, type UpdatePatientPayload } from '../api';
-import { consentKeyFor, hasConsent } from '../lib/care';
-import type { Patient } from '../types';
+import { consentKeyFor, dueLabel, hasConsent, isOverdue } from '../lib/care';
+import type { Patient, Task } from '../types';
+import { PageHeader } from './PageHeader';
 import { StatusPill } from './StatusPill';
 
 interface Props {
   token: string;
   patients: Patient[];
+  tasks: Task[];
+  loading: boolean;
   selectedPatientId: string | null;
   canCreate: boolean;
   canUpdate: boolean;
@@ -23,6 +26,8 @@ const STATUSES = ['enrolled', 'paused', 'discharged'];
 export function PatientPanel({
   token,
   patients,
+  tasks,
+  loading,
   selectedPatientId,
   canCreate,
   canUpdate,
@@ -87,13 +92,32 @@ export function PatientPanel({
     };
   }, [token, selectedPatientId, onError]);
 
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return patients;
-    return patients.filter((patient) =>
-      `${patient.firstName} ${patient.lastName} ${patient.mrn}`.toLowerCase().includes(needle),
-    );
-  }, [patients, search]);
+  // Search runs server-side (?q=) so patients beyond the first loaded page are findable.
+  const [serverResults, setServerResults] = useState<Patient[] | null>(null);
+  useEffect(() => {
+    const needle = search.trim();
+    if (!needle) {
+      setServerResults(null);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      api
+        .listPatients(token, needle)
+        .then((res) => {
+          if (active) setServerResults(res.data);
+        })
+        .catch((err: unknown) => {
+          if (active) onError(err instanceof Error ? err.message : 'Could not search patients');
+        });
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [search, token, onError]);
+
+  const visible = search.trim() ? (serverResults ?? patients) : patients;
 
   const submitCreate = async (event: FormEvent) => {
     event.preventDefault();
@@ -196,20 +220,26 @@ export function PatientPanel({
     ? (detail.consent[consentKeyFor(detail.program) ?? 'ccmConsentAt'] ?? null)
     : null;
 
+  const openTasks = detail
+    ? tasks.filter(
+        (task) =>
+          task.patientId === detail.id && task.status !== 'done' && task.status !== 'cancelled',
+      )
+    : [];
+
   return (
     <section className="card">
-      <div className="panel-head">
-        <h2>Patients</h2>
-        <span className="count">{visible.length} shown</span>
-      </div>
-      <input
-        type="search"
-        className="search"
-        placeholder="Search name or MRN"
-        aria-label="Search patients by name or MRN"
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-      />
+      <PageHeader title="Patients" meta={<span className="count">{visible.length} shown</span>} />
+      <label>
+        Search patients
+        <input
+          type="search"
+          className="search"
+          placeholder="Name or MRN"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </label>
 
       <ul className="list">
         {visible.map((patient) => (
@@ -236,9 +266,15 @@ export function PatientPanel({
           </li>
         ))}
         {visible.length === 0 ? (
-          <li className="empty">
-            <strong>{search ? 'No match' : 'No patients yet'}</strong>
-            {search ? 'Try another name or MRN.' : 'Add the first patient below.'}
+          <li className="empty" aria-live="polite">
+            <strong>
+              {loading ? 'Loading patients…' : search ? 'No match' : 'No patients yet'}
+            </strong>
+            {loading
+              ? 'Fetching the patient list.'
+              : search
+                ? 'Try another name or MRN.'
+                : 'Add the first patient below.'}
           </li>
         ) : null}
       </ul>
@@ -305,38 +341,68 @@ export function PatientPanel({
           ) : null}
 
           {detail && !editing ? (
-            <dl className="detail-grid">
-              <div>
-                <dt>Date of birth</dt>
-                <dd>{detail.dateOfBirth}</dd>
-              </div>
-              <div>
-                <dt>Program & status</dt>
-                <dd>
-                  {detail.program} · {detail.status}
-                </dd>
-              </div>
-              <div>
-                <dt>Phone</dt>
-                <dd>{detail.phone ?? '—'}</dd>
-              </div>
-              <div>
-                <dt>Email</dt>
-                <dd>{detail.email ?? '—'}</dd>
-              </div>
-              <div>
-                <dt>Consent</dt>
-                <dd>
-                  {consentTimestamp
-                    ? new Date(consentTimestamp).toLocaleDateString()
-                    : 'Not recorded'}
-                </dd>
-              </div>
-              <div>
-                <dt>Timezone</dt>
-                <dd>{detail.timezone}</dd>
-              </div>
-            </dl>
+            <>
+              <dl className="detail-grid">
+                <div>
+                  <dt>Program & status</dt>
+                  <dd>
+                    {detail.program} · {detail.status}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Consent</dt>
+                  <dd>
+                    {consentTimestamp
+                      ? new Date(consentTimestamp).toLocaleDateString()
+                      : 'Not recorded'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Phone</dt>
+                  <dd>{detail.phone ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt>Email</dt>
+                  <dd>{detail.email ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt>Date of birth</dt>
+                  <dd>{detail.dateOfBirth}</dd>
+                </div>
+                <div>
+                  <dt>Timezone</dt>
+                  <dd>{detail.timezone}</dd>
+                </div>
+              </dl>
+
+              <h3>Open tasks</h3>
+              <ul className="list">
+                {openTasks.map((task) => (
+                  <li key={task.id} className="task">
+                    <div>
+                      <strong>{task.title}</strong>
+                      <p className="muted">
+                        <span>{task.type.replace(/_/g, ' ')}</span>
+                        <span>·</span>
+                        <span>{task.priority} priority</span>
+                        <StatusPill value={task.status} />
+                        {task.dueAt ? (
+                          <span className={isOverdue(task) ? 'due-overdue' : undefined}>
+                            · {dueLabel(task)}
+                          </span>
+                        ) : null}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+                {openTasks.length === 0 ? (
+                  <li className="empty">
+                    <strong>No open tasks</strong>
+                    Open work for this patient appears in the work queue.
+                  </li>
+                ) : null}
+              </ul>
+            </>
           ) : null}
 
           {detail && editing && canUpdate ? (

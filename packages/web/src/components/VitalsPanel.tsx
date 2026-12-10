@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type CreateObservationPayload } from '../api';
 import type { Observation, Patient } from '../types';
-import { StatusPill } from './StatusPill';
+import { PageHeader } from './PageHeader';
 
 interface Props {
   token: string;
@@ -12,6 +12,14 @@ interface Props {
 }
 
 const TYPES = ['blood_pressure', 'heart_rate', 'weight', 'spo2', 'glucose'];
+
+const TYPE_LABELS: Record<string, string> = {
+  blood_pressure: 'Blood pressure',
+  heart_rate: 'Heart rate',
+  weight: 'Weight',
+  spo2: 'SpO2',
+  glucose: 'Glucose',
+};
 
 const localNow = (): string => {
   const now = new Date();
@@ -36,28 +44,29 @@ const describe = (observation: Observation): string => {
   }
 };
 
-/** Operational flags only — staff review, clinicians judge. Never a diagnosis. */
-const flagFor = (observation: Observation): 'critical' | 'low' | null => {
+/**
+ * Operational review prompts from recorded values only. These thresholds are
+ * presentation-layer intake rules, not clinical interpretation — see the
+ * disclaimer rendered above the readings list.
+ */
+const flagFor = (observation: Observation): 'review' | 'check' | null => {
   switch (observation.type) {
     case 'blood_pressure':
       return (observation.systolic ?? 0) >= 180 || (observation.diastolic ?? 0) >= 110
-        ? 'critical'
+        ? 'review'
         : null;
     case 'spo2':
-      return (observation.spo2 ?? 100) < 90 ? 'critical' : null;
+      return (observation.spo2 ?? 100) < 90 ? 'review' : null;
     case 'glucose':
-      return (observation.glucoseMgDl ?? 0) > 300 ? 'critical' : null;
+      return (observation.glucoseMgDl ?? 0) > 300 ? 'review' : null;
     case 'heart_rate': {
       const hr = observation.heartRate ?? 0;
-      return hr > 120 || hr < 40 ? 'low' : null;
+      return hr > 120 || hr < 40 ? 'check' : null;
     }
     default:
       return null;
   }
 };
-
-const flagLabel = (flag: 'critical' | 'low'): string =>
-  flag === 'critical' ? 'Review today' : 'Check';
 
 export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: Props) {
   const [observations, setObservations] = useState<Observation[]>([]);
@@ -72,6 +81,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
     glucoseMgDl: '',
   });
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!patient) {
@@ -79,6 +89,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
       return;
     }
     let active = true;
+    setLoading(true);
     api
       .listObservations(token, patient.id)
       .then((page) => {
@@ -86,6 +97,9 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
       })
       .catch((err: unknown) => {
         if (active) onError(err instanceof Error ? err.message : 'Could not load readings');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
@@ -127,7 +141,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
         spo2: '',
         glucoseMgDl: '',
       });
-      onSuccess(`Reading saved for ${patient.lastName}, ${patient.firstName}.`);
+      onSuccess(`Reading saved for patient ${patient.mrn}.`);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not save the reading');
     } finally {
@@ -138,7 +152,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
   if (!patient) {
     return (
       <section className="card">
-        <h2>Readings</h2>
+        <PageHeader title="Readings" />
         <p className="empty">
           <strong>No patient selected</strong>
           Select a patient in the list to see readings.
@@ -149,12 +163,18 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
 
   return (
     <section className="card">
-      <div className="panel-head">
-        <h2>
-          {patient.firstName} {patient.lastName}
-        </h2>
-        <span className="count">Readings · {observations.length}</span>
-      </div>
+      <PageHeader
+        title={
+          <>
+            {patient.firstName} {patient.lastName}
+          </>
+        }
+        meta={<span className="count">Readings · {observations.length}</span>}
+      />
+      <p className="hint">
+        Flags are operational review prompts based on recorded values only — clinicians make all
+        clinical judgments.
+      </p>
 
       {canCreate ? (
         <form className="stack" onSubmit={submit}>
@@ -247,7 +267,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
         </form>
       ) : null}
 
-      <ul className="list">
+      <ul className="list" aria-busy={loading}>
         {observations.map((observation, index) => {
           const flag = flagFor(observation);
           const previous = observations[index + 1];
@@ -256,23 +276,29 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
           return (
             <li key={observation.id} className="reading">
               <span>
-                {describe(observation)}
+                {TYPE_LABELS[observation.type] ?? observation.type} · {describe(observation)}
                 {flag ? (
                   <>
                     {' '}
-                    <StatusPill value={flag} />
+                    <span className={`pill ${flag === 'review' ? 'bad' : 'warn'}`}>
+                      {flag === 'review' ? 'Review today' : 'Check'}
+                    </span>
                   </>
                 ) : null}
               </span>
               <span className="muted">
                 {new Date(observation.measuredAt).toLocaleString()} · {observation.source}
                 {trend}
-                {flag ? ` · ${flagLabel(flag)}` : ''}
               </span>
             </li>
           );
         })}
-        {observations.length === 0 ? (
+        {loading ? (
+          <li className="empty" aria-live="polite">
+            <strong>Loading readings…</strong>
+          </li>
+        ) : null}
+        {!loading && observations.length === 0 ? (
           <li className="empty">
             <strong>No readings yet</strong>
             {canCreate ? 'Add the first reading above.' : 'No vitals recorded for this patient.'}

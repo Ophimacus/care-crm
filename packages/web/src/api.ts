@@ -161,6 +161,24 @@ export interface CreateTaskPayload {
   dueAt?: string;
 }
 
+export interface CreateUserPayload {
+  email: string;
+  displayName: string;
+  password: string;
+  roles: string[];
+}
+
+export interface CreatedUser {
+  id: string;
+  email: string;
+  displayName: string;
+  roles: string[];
+  scopes: string[];
+  status: string;
+  mfaEnabled: boolean;
+  createdAt: string;
+}
+
 export interface CreateTimeEntryPayload {
   patientId: string;
   program: string;
@@ -216,9 +234,9 @@ export const api = {
       body: payload,
     }),
 
-  listTimeEntries: (token: string, status?: string) =>
+  listTimeEntries: (token: string, status?: string, page = 1) =>
     request<Page<TimeEntry>>(
-      `/time-entries?limit=50${status ? `&status=${encodeURIComponent(status)}` : ''}`,
+      `/time-entries?limit=100&page=${page}${status ? `&status=${encodeURIComponent(status)}` : ''}`,
       { token },
     ),
 
@@ -249,4 +267,7 @@ export const api = {
 
   updateTask: (token: string, taskId: string, payload: { status?: string; note?: string }) =>
     request<{ data: Task }>(`/tasks/${taskId}`, { method: 'PATCH', token, body: payload }),
+
+  createUser: (token: string, payload: CreateUserPayload) =>
+    request<{ data: CreatedUser }>('/users', { method: 'POST', token, body: payload }),
 };

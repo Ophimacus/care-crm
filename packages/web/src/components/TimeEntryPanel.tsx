@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
-import { PROGRAM_MONTHLY_MINUTES } from '../lib/care';
 import type { Patient, TimeEntry } from '../types';
+import { PageHeader } from './PageHeader';
 import { StatusPill } from './StatusPill';
 
 interface Props {
@@ -18,7 +18,12 @@ interface Props {
 const PROGRAMS = ['CCM', 'RPM', 'BHI', 'PCM', 'APCM'];
 const ACTIVITIES = ['outreach', 'care_coordination', 'education', 'device_review', 'documentation'];
 
-const todayIso = (): string => new Date().toISOString().slice(0, 10);
+// Local calendar date (toISOString is UTC and lags near midnight).
+const todayIso = (): string => {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60_000;
+  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
+};
 
 const patientLabel = (patients: Patient[], patientId: string): string => {
   const patient = patients.find((item) => item.id === patientId);
@@ -37,6 +42,7 @@ export function TimeEntryPanel({
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [approveId, setApproveId] = useState<string | null>(null);
   const [rejectId, setRejectId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
 
@@ -53,17 +59,20 @@ export function TimeEntryPanel({
 
   const effectivePatientId = form.patientId || patients[0]?.id || '';
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const page = await api.listTimeEntries(token, status === 'all' ? undefined : status);
-      setEntries(page.data);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : 'Could not load time entries');
-    } finally {
-      setLoading(false);
-    }
-  }, [token, status, onError]);
+  const load = useCallback(
+    async (filter: string = status) => {
+      setLoading(true);
+      try {
+        const page = await api.listTimeEntries(token, filter === 'all' ? undefined : filter);
+        setEntries(page.data);
+      } catch (err) {
+        onError(err instanceof Error ? err.message : 'Could not load time entries');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [token, status, onError],
+  );
 
   useEffect(() => {
     void load();
@@ -87,7 +96,9 @@ export function TimeEntryPanel({
       });
       setForm({ ...form, minutes: '20', note: '' });
       setShowCreate(false);
-      await load();
+      // New entries land in Submitted; switch the filter so the entry is visible.
+      setStatus('submitted');
+      await load('submitted');
       onSuccess('Time entry submitted for review.');
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not log time entry');
@@ -105,6 +116,7 @@ export function TimeEntryPanel({
         ...(text && text.trim() ? { reason: text.trim() } : {}),
       });
       setRejectId(null);
+      setApproveId(null);
       setReason('');
       await load();
       onSuccess(decision === 'approve' ? 'Time entry approved.' : 'Time entry rejected.');
@@ -117,30 +129,27 @@ export function TimeEntryPanel({
 
   return (
     <section className="card">
-      <div className="panel-head">
-        <h2>Time entries</h2>
-        <div className="actions">
-          <select
-            aria-label="Filter time entries by status"
-            value={status}
-            onChange={(event) => setStatus(event.target.value)}
+      <PageHeader title="Time entries">
+        <select
+          aria-label="Filter time entries by status"
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+        >
+          <option value="submitted">Submitted</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="all">All</option>
+        </select>
+        {canCreate && patients.length > 0 ? (
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => setShowCreate((value) => !value)}
           >
-            <option value="submitted">Submitted</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-            <option value="all">All</option>
-          </select>
-          {canCreate && patients.length > 0 ? (
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => setShowCreate((value) => !value)}
-            >
-              {showCreate ? 'Close' : '+ Log time'}
-            </button>
-          ) : null}
-        </div>
-      </div>
+            {showCreate ? 'Close' : '+ Log time'}
+          </button>
+        ) : null}
+      </PageHeader>
 
       {showCreate && canCreate ? (
         <form className="stack" onSubmit={create}>
@@ -216,9 +225,6 @@ export function TimeEntryPanel({
 
       <p className="count" aria-live="polite">
         {entries.length} entries · {totalMinutes} minutes
-        {status === 'submitted' && entries.length > 0
-          ? ` · ${entries[0]?.program ?? ''} target ${PROGRAM_MONTHLY_MINUTES[entries[0]?.program ?? ''] ?? '—'} min/mo`
-          : ''}
       </p>
 
       <ul className="list" aria-busy={loading}>
@@ -229,14 +235,16 @@ export function TimeEntryPanel({
                 {patientLabel(patients, entry.patientId)} · {entry.minutes} min
               </strong>
               <p className="muted">
-                <span>{entry.serviceDate}</span>
+                <span>Service {entry.serviceDate}</span>
+                <span>·</span>
+                <span>Logged {new Date(entry.createdAt).toLocaleString()}</span>
                 <span>·</span>
                 <span>{entry.program}</span>
                 <span>·</span>
                 <span>{entry.activity.replace(/_/g, ' ')}</span>
                 <StatusPill value={entry.status} />
                 {entry.reviewedAt ? (
-                  <span>· reviewed {new Date(entry.reviewedAt).toLocaleDateString()}</span>
+                  <span>· reviewed {new Date(entry.reviewedAt).toLocaleString()}</span>
                 ) : null}
               </p>
               {entry.note ? <p>{entry.note}</p> : null}
@@ -248,7 +256,11 @@ export function TimeEntryPanel({
                 <button
                   type="button"
                   disabled={busyId === entry.id}
-                  onClick={() => void review(entry, 'approve')}
+                  onClick={() => {
+                    setApproveId(approveId === entry.id ? null : entry.id);
+                    setRejectId(null);
+                    setReason('');
+                  }}
                 >
                   Approve
                 </button>
@@ -258,10 +270,35 @@ export function TimeEntryPanel({
                   disabled={busyId === entry.id}
                   onClick={() => {
                     setRejectId(rejectId === entry.id ? null : entry.id);
+                    setApproveId(null);
                     setReason('');
                   }}
                 >
                   Reject
+                </button>
+              </div>
+            ) : null}
+
+            {canReview && approveId === entry.id ? (
+              <div className="actions">
+                <span className="hint">
+                  Approval records your review decision. Final billing sign-off remains with the
+                  practice.
+                </span>
+                <button
+                  type="button"
+                  disabled={busyId === entry.id}
+                  onClick={() => void review(entry, 'approve')}
+                >
+                  Confirm approve
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={busyId === entry.id}
+                  onClick={() => setApproveId(null)}
+                >
+                  Cancel
                 </button>
               </div>
             ) : null}

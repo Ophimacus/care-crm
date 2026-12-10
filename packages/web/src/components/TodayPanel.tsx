@@ -8,6 +8,7 @@ import {
   PROGRAM_MONTHLY_MINUTES,
 } from '../lib/care';
 import type { Patient, Task, TimeEntry } from '../types';
+import { PageHeader } from './PageHeader';
 
 interface Props {
   token: string;
@@ -40,14 +41,20 @@ export function TodayPanel({
       return;
     }
     let active = true;
-    api
-      .listTimeEntries(token)
-      .then((page) => {
-        if (active) setMonthEntries(page.data);
-      })
-      .catch((err: unknown) => {
-        if (active) onError(err instanceof Error ? err.message : 'Could not load time entries');
-      });
+    // Page through every entry (100/page) so monthly totals are not capped at 50.
+    (async () => {
+      const all: TimeEntry[] = [];
+      let page = 1;
+      for (;;) {
+        const res = await api.listTimeEntries(token, undefined, page);
+        all.push(...res.data);
+        if (!active || page >= res.meta.totalPages || res.data.length === 0) break;
+        page += 1;
+      }
+      if (active) setMonthEntries(all);
+    })().catch((err: unknown) => {
+      if (active) onError(err instanceof Error ? err.message : 'Could not load time entries');
+    });
     return () => {
       active = false;
     };
@@ -88,9 +95,10 @@ export function TodayPanel({
 
   const enrolled = patients.filter((patient) => patient.status === 'enrolled');
 
-  const patientLabel = (patientId: string): string => {
+  // Dashboard previews use the record reference only; full identity lives in the patient workspace.
+  const patientRef = (patientId: string): string => {
     const patient = patients.find((item) => item.id === patientId);
-    return patient ? `${patient.lastName}, ${patient.firstName}` : 'Patient';
+    return patient ? `${patient.mrn} · ${patient.program}` : 'Patient';
   };
 
   const openPatient = (patientId: string) => {
@@ -100,11 +108,44 @@ export function TodayPanel({
 
   return (
     <section className="card">
-      <div className="panel-head">
-        <h2>Today</h2>
-        <span className="count">{month} · billing month</span>
-      </div>
+      <PageHeader title="Today" meta={<span className="count">{month} · billing month</span>} />
 
+      <h3>Needs attention</h3>
+      <ul className="list">
+        {openTasks.map((task) => {
+          const overdue = isOverdue(task);
+          return (
+            <li key={task.id} className="attn-row">
+              <span className="attn-dot" aria-hidden="true" />
+              <div className="attn-main">
+                <strong>{task.title}</strong>
+                <p className="muted">
+                  {patientRef(task.patientId)} · {task.type.replace(/_/g, ' ')} · {task.priority}{' '}
+                  priority{task.dueAt ? ` · ${dueLabel(task)}` : ''}
+                </p>
+              </div>
+              <span className={`pill ${overdue ? 'bad' : 'neutral'}`}>
+                {overdue ? 'Overdue' : task.status.replace(/_/g, ' ')}
+              </span>
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => openPatient(task.patientId)}
+              >
+                Open
+              </button>
+            </li>
+          );
+        })}
+        {overdueCount === 0 && blockedCount === 0 && openTasks.length === 0 ? (
+          <li className="empty">
+            <strong>Nothing needs attention</strong>
+            Open tasks, overdue work and blocked items appear here.
+          </li>
+        ) : null}
+      </ul>
+
+      <h3>Workload summary</h3>
       <div className="stat-row" aria-label="Today at a glance">
         <div className="stat">
           <span className="stat-value">{openTasks.length}</span>
@@ -130,41 +171,6 @@ export function TodayPanel({
         ) : null}
       </div>
 
-      <h3>Needs attention</h3>
-      <ul className="list">
-        {openTasks.map((task) => {
-          const overdue = isOverdue(task);
-          return (
-            <li key={task.id} className="attn-row">
-              <span className="attn-dot" aria-hidden="true" />
-              <div className="attn-main">
-                <strong>{task.title}</strong>
-                <p className="muted">
-                  {patientLabel(task.patientId)} · {task.type.replace(/_/g, ' ')} · {task.priority}{' '}
-                  priority{task.dueAt ? ` · ${dueLabel(task)}` : ''}
-                </p>
-              </div>
-              <span className={`pill ${overdue ? 'bad' : 'neutral'}`}>
-                {overdue ? 'Overdue' : task.status.replace(/_/g, ' ')}
-              </span>
-              <button
-                type="button"
-                className="ghost small"
-                onClick={() => openPatient(task.patientId)}
-              >
-                Open
-              </button>
-            </li>
-          );
-        })}
-        {overdueCount === 0 && blockedCount === 0 && openTasks.length === 0 ? (
-          <li className="empty">
-            <strong>Nothing needs attention</strong>
-            Open tasks, overdue work and blocked items appear here.
-          </li>
-        ) : null}
-      </ul>
-
       {canReadTimeEntries ? (
         <>
           <h3>Monthly minutes toward threshold</h3>
@@ -172,22 +178,26 @@ export function TodayPanel({
             {enrolled.map((patient) => {
               const target = PROGRAM_MONTHLY_MINUTES[patient.program] ?? null;
               const minutes = minutesByPatient.get(patient.id) ?? 0;
-              const pct = target ? Math.min(100, Math.round((minutes / target) * 100)) : 100;
+              const pct = target ? Math.min(100, Math.round((minutes / target) * 100)) : 0;
               return (
                 <li key={patient.id} className="meter-row">
                   <span className="meter-label">
-                    {patient.lastName}, {patient.firstName} · {patient.program}
+                    {patient.mrn} · {patient.program}
                   </span>
-                  <span
-                    className="meter"
-                    role="progressbar"
-                    aria-valuenow={pct}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-label={`${patient.program} minutes this month`}
-                  >
-                    <span className="meter-fill" style={{ width: `${pct}%` }} />
-                  </span>
+                  {target === null ? (
+                    <span className="hint">Bundle program — no minute target</span>
+                  ) : (
+                    <span
+                      className="meter"
+                      role="progressbar"
+                      aria-valuenow={pct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label={`${patient.program} minutes this month`}
+                    >
+                      <span className="meter-fill" style={{ width: `${pct}%` }} />
+                    </span>
+                  )}
                   <span className="count">
                     {target === null ? `${minutes} min logged` : `${minutes} / ${target} min`}
                   </span>
@@ -217,10 +227,11 @@ export function TodayPanel({
                 <span className="attn-dot warn" aria-hidden="true" />
                 <div className="attn-main">
                   <strong>
-                    {patient.lastName}, {patient.firstName} · {patient.program}
+                    {patient.mrn} · {patient.program}
                   </strong>
                   <p className="muted">
-                    No {patient.program} consent recorded — record it before outreach billing.
+                    No {patient.program} consent recorded for this patient — record it before
+                    outreach billing.
                   </p>
                 </div>
                 <button

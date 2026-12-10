@@ -2,12 +2,14 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { dueLabel, isOverdue } from '../lib/care';
 import type { Patient, Task } from '../types';
+import { PageHeader } from './PageHeader';
 import { StatusPill } from './StatusPill';
 
 interface Props {
   token: string;
   tasks: Task[];
   patients: Patient[];
+  loading: boolean;
   canWrite: boolean;
   onChanged: () => void;
   onSuccess: (message: string) => void;
@@ -26,6 +28,7 @@ export function TaskPanel({
   token,
   tasks,
   patients,
+  loading,
   canWrite,
   onChanged,
   onSuccess,
@@ -40,12 +43,17 @@ export function TaskPanel({
     title: '',
     priority: 'normal',
     description: '',
+    dueDate: '',
   });
+  const [statusFilter, setStatusFilter] = useState('all');
 
   const [noteTaskId, setNoteTaskId] = useState<string | null>(null);
   const [noteText, setNoteText] = useState('');
 
   const effectivePatientId = form.patientId || patients[0]?.id || '';
+
+  const visibleTasks =
+    statusFilter === 'all' ? tasks : tasks.filter((task) => task.status === statusFilter);
 
   const move = async (task: Task, status: string) => {
     setBusyId(task.id);
@@ -90,8 +98,9 @@ export function TaskPanel({
         title: form.title.trim(),
         priority: form.priority,
         ...(form.description.trim() ? { description: form.description.trim() } : {}),
+        ...(form.dueDate ? { dueAt: new Date(form.dueDate).toISOString() } : {}),
       });
-      setForm({ ...form, title: '', description: '' });
+      setForm({ ...form, title: '', description: '', dueDate: '' });
       setShowCreate(false);
       onChanged();
       onSuccess('Task added to the work queue.');
@@ -104,21 +113,37 @@ export function TaskPanel({
 
   return (
     <section className="card">
-      <div className="panel-head">
-        <h2>Work queue</h2>
-        <div className="actions">
-          <span className="count">{tasks.length} tasks</span>
-          {canWrite && patients.length > 0 ? (
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => setShowCreate((value) => !value)}
-            >
-              {showCreate ? 'Close' : '+ New task'}
-            </button>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        title="Work queue"
+        meta={
+          <span className="count">
+            {visibleTasks.length}
+            {statusFilter !== 'all' ? ` of ${tasks.length}` : ''} tasks
+          </span>
+        }
+      >
+        <select
+          aria-label="Filter tasks by status"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value)}
+        >
+          <option value="all">All statuses</option>
+          <option value="open">Open</option>
+          <option value="in_progress">In progress</option>
+          <option value="blocked">Blocked</option>
+          <option value="done">Done</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        {canWrite && patients.length > 0 ? (
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => setShowCreate((value) => !value)}
+          >
+            {showCreate ? 'Close' : '+ New task'}
+          </button>
+        ) : null}
+      </PageHeader>
 
       {showCreate && canWrite ? (
         <form className="stack" onSubmit={create}>
@@ -171,6 +196,12 @@ export function TaskPanel({
           </div>
           <div className="row-inputs">
             <input
+              type="date"
+              aria-label="Due date (optional)"
+              value={form.dueDate}
+              onChange={(event) => setForm({ ...form, dueDate: event.target.value })}
+            />
+            <input
               placeholder="Description (optional)"
               aria-label="Task description"
               value={form.description}
@@ -184,7 +215,7 @@ export function TaskPanel({
       ) : null}
 
       <ul className="list">
-        {tasks.map((task) => (
+        {visibleTasks.map((task) => (
           <li key={task.id} className="task">
             <div>
               <strong>{task.title}</strong>
@@ -206,7 +237,7 @@ export function TaskPanel({
                 <ul className="notes">
                   {task.notes.map((note, index) => (
                     <li key={`${task.id}-note-${index}`}>
-                      {note.body} · {new Date(note.at).toLocaleDateString()}
+                      {note.body} · {new Date(note.at).toLocaleString()}
                     </li>
                   ))}
                 </ul>
@@ -297,10 +328,21 @@ export function TaskPanel({
             ) : null}
           </li>
         ))}
-        {tasks.length === 0 ? (
+        {loading && tasks.length === 0 ? (
+          <li className="empty" aria-live="polite">
+            <strong>Loading tasks…</strong>
+          </li>
+        ) : null}
+        {!loading && tasks.length === 0 ? (
           <li className="empty">
             <strong>Queue is empty</strong>
             New tasks from the care team show up here.
+          </li>
+        ) : null}
+        {statusFilter !== 'all' && visibleTasks.length === 0 ? (
+          <li className="empty">
+            <strong>No {statusFilter.replace(/_/g, ' ')} tasks</strong>
+            Try another status filter.
           </li>
         ) : null}
       </ul>
