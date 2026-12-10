@@ -39,6 +39,7 @@ export function App() {
 
   const [patients, setPatients] = useState<Patient[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -107,6 +108,7 @@ export function App() {
 
   const refresh = useCallback(async (active: Session) => {
     const userScopes = active.user.scopes;
+    setLoadingData(true);
     try {
       const [patientPage, taskPage] = await Promise.all([
         userScopes.includes('patient/Patient.rs')
@@ -124,6 +126,8 @@ export function App() {
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load data');
+    } finally {
+      setLoadingData(false);
     }
   }, []);
 
@@ -268,6 +272,8 @@ export function App() {
             <PatientPanel
               token={session.token}
               patients={patients}
+              tasks={tasks}
+              loading={loadingData}
               selectedPatientId={selectedPatientId}
               canCreate={canCreatePatients}
               canUpdate={canUpdatePatients}
