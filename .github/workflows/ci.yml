@@ -1,27 +1,33 @@
-name: CI
+name: CI/CD
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: cicd-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
 jobs:
   checks:
-    name: Lint, typecheck, build, e2e
+    name: Lint, typecheck, build, test, e2e
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -44,6 +50,178 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      # Starts its own in-memory MongoDB, so no service container is needed.
+      - name: UI design check
+        run: npm run ui:detect
+
+      # Starts its own in-memory MongoDB and local SMTP capture, so no service container is needed.
       - name: End-to-end check
         run: npm run e2e
+
+      - name: Production dependency audit (advisory)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+  container:
+    name: Container build, smoke test, and publish
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+
+    outputs:
+      image_tags: ${{ steps.meta.outputs.tags }}
+      image_digest: ${{ steps.push.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+
+      - name: Build container image for smoke test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: care-crm:ci-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test production container against MongoDB 8
+        run: |
+          set -euo pipefail
+          docker network create care-crm-ci
+          docker run -d --name care-crm-mongo --network care-crm-ci mongo:8
+
+          for i in $(seq 1 30); do
+            if docker exec care-crm-mongo mongosh --quiet --eval "db.runCommand({ ping: 1 }).ok" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /tmp/jwt_priv.pem
+          openssl pkey -in /tmp/jwt_priv.pem -pubout -out /tmp/jwt_pub.pem
+          JWT_PRIV="$(cat /tmp/jwt_priv.pem)"
+          JWT_PUB="$(cat /tmp/jwt_pub.pem)"
+
+          docker run --rm --network care-crm-ci \
+            -e NODE_ENV=production \
+            -e MONGODB_URI=mongodb://care-crm-mongo:27017/care_crm \
+            -e JWT_ALGORITHM=RS256 \
+            -e JWT_SECRET=ci-smoke-jwt-secret-0123456789abcdef \
+            -e JWT_PRIVATE_KEY="$JWT_PRIV" \
+            -e JWT_PUBLIC_KEY="$JWT_PUB" \
+            -e WEBHOOK_SECRET=ci-smoke-webhook-secret-012345 \
+            care-crm:ci-test node packages/server/dist/scripts/migrate-indexes.js
+
+          docker run -d --name care-crm-app --network care-crm-ci -p 127.0.0.1:4000:4000 \
+            -e NODE_ENV=production \
+            -e HOST=0.0.0.0 \
+            -e PORT=4000 \
+            -e SERVE_WEB=true \
+            -e MONGODB_URI=mongodb://care-crm-mongo:27017/care_crm \
+            -e JWT_ALGORITHM=RS256 \
+            -e JWT_SECRET=ci-smoke-jwt-secret-0123456789abcdef \
+            -e JWT_PRIVATE_KEY="$JWT_PRIV" \
+            -e JWT_PUBLIC_KEY="$JWT_PUB" \
+            -e WEBHOOK_SECRET=ci-smoke-webhook-secret-012345 \
+            -e WEB_ORIGIN=http://127.0.0.1:4000 \
+            -e RATE_LIMIT_STORE=mongo \
+            care-crm:ci-test
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4000/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:4000/healthz | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:4000/readyz | grep -q '"database":true'
+          curl -fsS http://127.0.0.1:4000/.well-known/jwks.json | grep -q '"alg":"RS256"'
+          curl -fsS http://127.0.0.1:4000/.well-known/smart-configuration | grep -q '"S256"'
+          curl -fsS http://127.0.0.1:4000/ | grep -qi '<!doctype html>'
+
+      - name: Cleanup smoke test containers
+        if: always()
+        run: |
+          docker rm -f care-crm-app care-crm-mongo >/dev/null 2>&1 || true
+          docker network rm care-crm-ci >/dev/null 2>&1 || true
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push container image to GHCR
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+
+  deploy:
+    name: Deploy production release
+    needs: container
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+
+    steps:
+      - name: Trigger deployment webhook or publish release summary
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DEPLOY_WEBHOOK_TOKEN: ${{ secrets.DEPLOY_WEBHOOK_TOKEN }}
+          IMAGE_TAGS: ${{ needs.container.outputs.image_tags }}
+          IMAGE_DIGEST: ${{ needs.container.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
+            payload=$(printf '{"image":"%s","digest":"%s","ref":"%s","sha":"%s"}' \
+              "$(echo "$IMAGE_TAGS" | head -n 1)" "$IMAGE_DIGEST" "$GITHUB_REF" "$GITHUB_SHA")
+            if [ -n "$DEPLOY_WEBHOOK_TOKEN" ]; then
+              curl -fsS -X POST "$DEPLOY_WEBHOOK_URL" \
+                -H "content-type: application/json" \
+                -H "authorization: Bearer $DEPLOY_WEBHOOK_TOKEN" \
+                -d "$payload"
+            else
+              curl -fsS -X POST "$DEPLOY_WEBHOOK_URL" \
+                -H "content-type: application/json" \
+                -d "$payload"
+            fi
+            echo "Deployment webhook notified." >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Care CRM Release Artifact Ready"
+              echo ""
+              echo "- **Commit:** \`$GITHUB_SHA\`"
+              echo "- **Digest:** \`$IMAGE_DIGEST\`"
+              echo "- **Tags:**"
+              echo '```'
+              echo "$IMAGE_TAGS"
+              echo '```'
+              echo "Configure \`DEPLOY_WEBHOOK_URL\` (and optional \`DEPLOY_WEBHOOK_TOKEN\`) in the \`production\` environment secrets to trigger automated rollout on deploy."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

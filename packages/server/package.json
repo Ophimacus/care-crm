@@ -13,7 +13,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "seed": "tsx src/scripts/seed.ts",
     "migrate:indexes": "tsx src/scripts/migrate-indexes.ts",
-    "test": "npm run build && node --test dist/__tests__",
+    "test": "npm run build && node scripts/run-tests.mjs",
     "e2e": "npm run build && node scripts/e2e-check.mjs"
   },
   "dependencies": {

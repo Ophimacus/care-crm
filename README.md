@@ -187,8 +187,11 @@ starts the app, logs in with a generated TOTP code, creates a patient, posts a r
 out-of-bounds reading is rejected, reads the audit rows back, and proves tenant isolation. It exits
 non-zero on any failure.
 
-`.github/workflows/ci.yml` runs lint, format check, typecheck, build and e2e on every push to `main`
-and on every pull request.
+`.github/workflows/ci.yml` runs the full CI/CD pipeline on every push to `main`, `v*` tags, and pull requests:
+
+1. **Checks**: ESLint, Prettier, TypeScript (`tsc`), production build, unit tests (`npm test`), Impeccable detector (`npm run ui:detect`), and the API E2E suite (`npm run e2e`).
+2. **Container & Smoke Test**: Builds `Dockerfile`, runs `migrate-indexes.js` and boots the production container (`RS256` + `SERVE_WEB=true`) against `mongo:8`, verifies `/healthz`, `/readyz`, `/.well-known/jwks.json`, `/.well-known/smart-configuration`, and `/`, then publishes tagged images to `ghcr.io/ophimacus/care-crm` on `main` and `v*` tags.
+3. **Deploy**: Triggers `DEPLOY_WEBHOOK_URL` (when configured in the `production` environment) or records the published GHCR digest in the workflow summary.
 
 ## Production & deployment
 
