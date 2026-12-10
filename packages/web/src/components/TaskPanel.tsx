@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
+import { dueLabel, isOverdue } from '../lib/care';
 import type { Patient, Task } from '../types';
 import { StatusPill } from './StatusPill';
 
@@ -194,7 +195,11 @@ export function TaskPanel({
                 <span>·</span>
                 <span>{task.priority} priority</span>
                 <StatusPill value={task.status} />
-                {task.dueAt ? <span>· due {new Date(task.dueAt).toLocaleDateString()}</span> : null}
+                {task.dueAt ? (
+                  <span className={isOverdue(task) ? 'due-overdue' : undefined}>
+                    · {dueLabel(task)}
+                  </span>
+                ) : null}
               </p>
               {task.description ? <p>{task.description}</p> : null}
               {task.notes.length > 0 ? (

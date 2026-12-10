@@ -20,6 +20,12 @@ const TONES: Record<string, Tone> = {
   failed: 'bad',
   denied: 'bad',
   error: 'bad',
+  urgent: 'bad',
+  high: 'warn',
+  critical: 'bad',
+  low: 'warn',
+  recorded: 'ok',
+  no_consent: 'warn',
 };
 
 /** A short, quiet label for a state value. Text only, no animation. */

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type CreateObservationPayload } from '../api';
 import type { Observation, Patient } from '../types';
+import { StatusPill } from './StatusPill';
 
 interface Props {
   token: string;
@@ -34,6 +35,29 @@ const describe = (observation: Observation): string => {
       return '—';
   }
 };
+
+/** Operational flags only — staff review, clinicians judge. Never a diagnosis. */
+const flagFor = (observation: Observation): 'critical' | 'low' | null => {
+  switch (observation.type) {
+    case 'blood_pressure':
+      return (observation.systolic ?? 0) >= 180 || (observation.diastolic ?? 0) >= 110
+        ? 'critical'
+        : null;
+    case 'spo2':
+      return (observation.spo2 ?? 100) < 90 ? 'critical' : null;
+    case 'glucose':
+      return (observation.glucoseMgDl ?? 0) > 300 ? 'critical' : null;
+    case 'heart_rate': {
+      const hr = observation.heartRate ?? 0;
+      return hr > 120 || hr < 40 ? 'low' : null;
+    }
+    default:
+      return null;
+  }
+};
+
+const flagLabel = (flag: 'critical' | 'low'): string =>
+  flag === 'critical' ? 'Review today' : 'Check';
 
 export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: Props) {
   const [observations, setObservations] = useState<Observation[]>([]);
@@ -224,14 +248,30 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
       ) : null}
 
       <ul className="list">
-        {observations.map((observation) => (
-          <li key={observation.id} className="reading">
-            <span>{describe(observation)}</span>
-            <span className="muted">
-              {new Date(observation.measuredAt).toLocaleString()} · {observation.source}
-            </span>
-          </li>
-        ))}
+        {observations.map((observation, index) => {
+          const flag = flagFor(observation);
+          const previous = observations[index + 1];
+          const trend =
+            previous && previous.type === observation.type ? ` · prev ${describe(previous)}` : '';
+          return (
+            <li key={observation.id} className="reading">
+              <span>
+                {describe(observation)}
+                {flag ? (
+                  <>
+                    {' '}
+                    <StatusPill value={flag} />
+                  </>
+                ) : null}
+              </span>
+              <span className="muted">
+                {new Date(observation.measuredAt).toLocaleString()} · {observation.source}
+                {trend}
+                {flag ? ` · ${flagLabel(flag)}` : ''}
+              </span>
+            </li>
+          );
+        })}
         {observations.length === 0 ? (
           <li className="empty">
             <strong>No readings yet</strong>

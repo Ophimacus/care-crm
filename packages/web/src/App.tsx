@@ -5,6 +5,7 @@ import { LoginPanel } from './components/LoginPanel';
 import { PatientPanel } from './components/PatientPanel';
 import { TaskPanel } from './components/TaskPanel';
 import { TimeEntryPanel } from './components/TimeEntryPanel';
+import { TodayPanel } from './components/TodayPanel';
 import { VitalsPanel } from './components/VitalsPanel';
 import type { Patient, Session, Task } from './types';
 
@@ -16,6 +17,14 @@ const OBS_CREATE_ROLES = ['org_admin', 'care_coordinator', 'clinician'];
 const TASK_WRITE_ROLES = ['org_admin', 'care_coordinator', 'clinician', 'billing'];
 const TIME_CREATE_ROLES = ['org_admin', 'care_coordinator', 'clinician'];
 const TIME_REVIEW_ROLES = ['org_admin', 'billing'];
+
+type View = 'today' | 'patients' | 'vitals' | 'tasks' | 'time' | 'audit';
+
+const isOverdueTask = (task: Task): boolean =>
+  Boolean(task.dueAt) &&
+  task.status !== 'done' &&
+  task.status !== 'cancelled' &&
+  new Date(task.dueAt as string).getTime() < Date.now();
 
 const readSession = (): Session | null => {
   const raw = sessionStorage.getItem(SESSION_KEY);
@@ -38,6 +47,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [view, setView] = useState<View>('today');
 
   const selectedPatient = patients.find((patient) => patient.id === selectedPatientId) ?? null;
 
@@ -60,6 +70,21 @@ export function App() {
   const canReviewTimeEntries =
     scopes.includes('user/TimeEntry.write') && hasRole(TIME_REVIEW_ROLES);
   const canReadAuditLogs = scopes.includes('user/AuditLog.rs');
+
+  const overdueCount = tasks.filter(isOverdueTask).length;
+
+  const navItems: Array<{ view: View; label: string; badge?: number; visible: boolean }> = [
+    { view: 'today', label: 'Today', badge: overdueCount || undefined, visible: true },
+    { view: 'patients', label: 'Patients', visible: canReadPatients },
+    { view: 'vitals', label: 'Vitals', visible: canReadObservations },
+    { view: 'tasks', label: 'Tasks', visible: canReadTasks },
+    { view: 'time', label: 'Time entries', visible: canReadTimeEntries },
+    { view: 'audit', label: 'Audit log', visible: canReadAuditLogs },
+  ];
+
+  const activeView = navItems.find((item) => item.view === view && item.visible)
+    ? view
+    : (navItems.find((item) => item.visible)?.view ?? 'today');
 
   const notifyError = useCallback((message: string | null) => {
     setError(message);
@@ -187,53 +212,86 @@ export function App() {
         </div>
       ) : null}
 
-      <main className="grid" id="workspace">
-        {canReadPatients ? (
-          <PatientPanel
-            token={session.token}
-            patients={patients}
-            selectedPatientId={selectedPatientId}
-            canCreate={canCreatePatients}
-            canUpdate={canUpdatePatients}
-            canArchive={canArchivePatients}
-            onSelect={setSelectedPatientId}
-            onChanged={() => void refresh(session)}
-            onSuccess={notifySuccess}
-            onError={notifyError}
-          />
-        ) : null}
-        {canReadObservations ? (
-          <VitalsPanel
-            token={session.token}
-            patient={selectedPatient}
-            canCreate={canCreateObservations}
-            onSuccess={notifySuccess}
-            onError={notifyError}
-          />
-        ) : null}
-        {canReadTasks ? (
-          <TaskPanel
-            token={session.token}
-            tasks={tasks}
-            patients={patients}
-            canWrite={canWriteTasks}
-            onChanged={() => void refresh(session)}
-            onSuccess={notifySuccess}
-            onError={notifyError}
-          />
-        ) : null}
-        {canReadTimeEntries ? (
-          <TimeEntryPanel
-            token={session.token}
-            patients={patients}
-            canCreate={canCreateTimeEntries}
-            canReview={canReviewTimeEntries}
-            onSuccess={notifySuccess}
-            onError={notifyError}
-          />
-        ) : null}
-        {canReadAuditLogs ? <AuditLogPanel token={session.token} onError={notifyError} /> : null}
-      </main>
+      <div className="layout">
+        <nav className="rail" aria-label="Workspace">
+          {navItems
+            .filter((item) => item.visible)
+            .map((item) => (
+              <button
+                key={item.view}
+                type="button"
+                className={item.view === activeView ? 'rail-item active' : 'rail-item'}
+                aria-current={item.view === activeView ? 'page' : undefined}
+                onClick={() => setView(item.view)}
+              >
+                <span>{item.label}</span>
+                {item.badge ? <span className="rail-badge">{item.badge}</span> : null}
+              </button>
+            ))}
+        </nav>
+
+        <main id="workspace" className="workspace">
+          {activeView === 'today' ? (
+            <TodayPanel
+              token={session.token}
+              patients={patients}
+              tasks={tasks}
+              canReadTimeEntries={canReadTimeEntries}
+              canSelectPatient={canReadObservations}
+              onSelectPatient={setSelectedPatientId}
+              onOpenView={setView}
+              onError={notifyError}
+            />
+          ) : null}
+          {activeView === 'patients' && canReadPatients ? (
+            <PatientPanel
+              token={session.token}
+              patients={patients}
+              selectedPatientId={selectedPatientId}
+              canCreate={canCreatePatients}
+              canUpdate={canUpdatePatients}
+              canArchive={canArchivePatients}
+              onSelect={setSelectedPatientId}
+              onChanged={() => void refresh(session)}
+              onSuccess={notifySuccess}
+              onError={notifyError}
+            />
+          ) : null}
+          {activeView === 'vitals' && canReadObservations ? (
+            <VitalsPanel
+              token={session.token}
+              patient={selectedPatient}
+              canCreate={canCreateObservations}
+              onSuccess={notifySuccess}
+              onError={notifyError}
+            />
+          ) : null}
+          {activeView === 'tasks' && canReadTasks ? (
+            <TaskPanel
+              token={session.token}
+              tasks={tasks}
+              patients={patients}
+              canWrite={canWriteTasks}
+              onChanged={() => void refresh(session)}
+              onSuccess={notifySuccess}
+              onError={notifyError}
+            />
+          ) : null}
+          {activeView === 'time' && canReadTimeEntries ? (
+            <TimeEntryPanel
+              token={session.token}
+              patients={patients}
+              canCreate={canCreateTimeEntries}
+              canReview={canReviewTimeEntries}
+              onSuccess={notifySuccess}
+              onError={notifyError}
+            />
+          ) : null}
+          {activeView === 'audit' && canReadAuditLogs ? (
+            <AuditLogPanel token={session.token} onError={notifyError} />
+          ) : null}
+        </main>
+      </div>
     </div>
   );
 }

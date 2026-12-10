@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, type CreatePatientPayload, type UpdatePatientPayload } from '../api';
+import { consentKeyFor, hasConsent } from '../lib/care';
 import type { Patient } from '../types';
 import { StatusPill } from './StatusPill';
 
@@ -18,15 +19,6 @@ interface Props {
 
 const PROGRAMS = ['CCM', 'RPM', 'BHI', 'PCM', 'APCM'];
 const STATUSES = ['enrolled', 'paused', 'discharged'];
-
-const consentKeyFor = (
-  program: string,
-): 'ccmConsentAt' | 'rpmConsentAt' | 'bhiConsentAt' | null => {
-  if (program === 'CCM' || program === 'PCM' || program === 'APCM') return 'ccmConsentAt';
-  if (program === 'RPM') return 'rpmConsentAt';
-  if (program === 'BHI') return 'bhiConsentAt';
-  return null;
-};
 
 export function PatientPanel({
   token,
@@ -233,6 +225,12 @@ export function PatientPanel({
               </span>
               <span className="muted">
                 {patient.mrn} · {patient.program} · <StatusPill value={patient.status} />
+                {!hasConsent(patient) ? (
+                  <>
+                    {' '}
+                    <span className="pill warn">No consent</span>
+                  </>
+                ) : null}
               </span>
             </button>
           </li>

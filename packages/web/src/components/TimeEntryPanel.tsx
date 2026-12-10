@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
+import { PROGRAM_MONTHLY_MINUTES } from '../lib/care';
 import type { Patient, TimeEntry } from '../types';
 import { StatusPill } from './StatusPill';
 
@@ -215,6 +216,9 @@ export function TimeEntryPanel({
 
       <p className="count" aria-live="polite">
         {entries.length} entries · {totalMinutes} minutes
+        {status === 'submitted' && entries.length > 0
+          ? ` · ${entries[0]?.program ?? ''} target ${PROGRAM_MONTHLY_MINUTES[entries[0]?.program ?? ''] ?? '—'} min/mo`
+          : ''}
       </p>
 
       <ul className="list" aria-busy={loading}>
