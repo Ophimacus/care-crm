@@ -12,7 +12,17 @@ const auditLogSchema = new Schema(
     actorRoles: { type: [String], default: [] },
     action: {
       type: String,
-      enum: ['create', 'read', 'update', 'delete', 'login', 'login_failed', 'ingest', 'review'],
+      enum: [
+        'create',
+        'read',
+        'update',
+        'delete',
+        'login',
+        'login_failed',
+        'otp_request',
+        'ingest',
+        'review',
+      ],
       required: true,
     },
     resourceType: {

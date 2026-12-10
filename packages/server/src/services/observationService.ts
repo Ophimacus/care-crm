@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { paginationMeta, toSkip } from '../contracts/common.js';
 import type {
   CanonicalObservation,
@@ -88,10 +88,10 @@ export async function listObservations(
   };
   if (query.type) filter.type = query.type;
   if (query.from || query.to) {
-    filter.measuredAt = {
+    filter.measuredAt = mongoose.trusted({
       ...(query.from ? { $gte: query.from } : {}),
       ...(query.to ? { $lte: query.to } : {}),
-    };
+    });
   }
 
   const [docs, total] = await Promise.all([
@@ -132,7 +132,8 @@ export async function ingestObservations(
   const externalIds = [...new Set(items.map((item) => item.patientExternalId))];
   const patients = await Patient.find({
     ...tenantFilter(tenantId),
-    mrn: { $in: externalIds },
+    mrn: mongoose.trusted({ $in: externalIds }),
+    archivedAt: null,
   }).lean<PatientDoc[]>();
 
   const patientByMrn = new Map(patients.map((patient) => [patient.mrn, patient]));

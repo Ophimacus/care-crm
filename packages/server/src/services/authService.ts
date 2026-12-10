@@ -7,6 +7,7 @@ import { verifyTotp } from '../lib/totp.js';
 import { Tenant, type TenantDoc } from '../models/tenant.js';
 import { User, type UserDoc } from '../models/user.js';
 import { recordAudit } from './auditService.js';
+import { consumeEmailOtp } from './otpService.js';
 
 export interface SessionUserDto {
   id: string;
@@ -80,11 +81,16 @@ export async function login(
       throw new AppError(
         401,
         'MFA_REQUIRED',
-        'Enter the 6-digit code from your authenticator app.',
+        'Enter the 6-digit code from your authenticator app, or ask for a code by email.',
       );
     }
     const secret = (user as UserDoc & { mfaSecret?: string }).mfaSecret;
-    if (!secret || !verifyTotp(secret, input.mfaCode)) {
+    const totpOk = secret !== undefined && verifyTotp(secret, input.mfaCode);
+    // A live email code is an accepted second factor. Password plus code is still required.
+    const emailOk = totpOk
+      ? false
+      : await consumeEmailOtp(String(tenant._id), String(user._id), input.mfaCode);
+    if (!totpOk && !emailOk) {
       await recordAudit({
         tenantId: String(tenant._id),
         actorId: String(user._id),

@@ -44,6 +44,15 @@ export const LoginSchema = z
   .strict();
 export type LoginInput = z.infer<typeof LoginSchema>;
 
+/** Ask for a sign-in code by email. The reply is the same for unknown accounts. */
+export const EmailOtpRequestSchema = z
+  .object({
+    tenantSlug: z.string().trim().min(2).max(64),
+    email: z.string().trim().toLowerCase().email().max(254),
+  })
+  .strict();
+export type EmailOtpRequestInput = z.infer<typeof EmailOtpRequestSchema>;
+
 export const TokenPayloadSchema = z.object({
   sub: z.string().min(1),
   tid: z.string().min(1),

@@ -1,7 +1,15 @@
 import { AuditLog } from '../models/auditLog.js';
 
 export type AuditAction =
-  'create' | 'read' | 'update' | 'delete' | 'login' | 'login_failed' | 'ingest' | 'review';
+  | 'create'
+  | 'read'
+  | 'update'
+  | 'delete'
+  | 'login'
+  | 'login_failed'
+  | 'otp_request'
+  | 'ingest'
+  | 'review';
 
 export type AuditResource =
   'patient' | 'observation' | 'task' | 'time_entry' | 'user' | 'tenant' | 'session' | 'webhook';

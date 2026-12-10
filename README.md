@@ -78,6 +78,7 @@ All routes are under `/api/v1` and need `Authorization: Bearer <token>` unless n
 | Method | Path | Roles |
 | --- | --- | --- |
 | POST | `/auth/login` (public) | — |
+| POST | `/auth/email-otp/request` (public) | — |
 | GET | `/auth/me` | any |
 | GET | `/patients` | any with `patient/Patient.rs` |
 | POST | `/patients` | org_admin, care_coordinator |
@@ -118,11 +119,36 @@ coordinator must correct the entry. The audit panel is read-only and filters by 
 The visual rules, the design tokens and the [Impeccable](https://github.com/pbakaus/impeccable)
 workflow live in [`docs/UI-GUIDE.md`](docs/UI-GUIDE.md). Read it before you change a screen.
 
+### Sign-in and email codes
+
+The second factor is a 6-digit code. It can come from an authenticator app (TOTP) or from email.
+
+- `POST /auth/email-otp/request` takes `{ tenantSlug, email }` and sends a code. The reply is always
+  `202 { data: { sent: true } }`, so the route never says whether an account exists.
+- The code lives 10 minutes (`OTP_TTL_MINUTES`), allows 5 wrong tries, and is stored only as an
+  HMAC of tenant, user and code. Asking for a new code cancels the old one.
+- `POST /auth/login` still needs the password. The `mfaCode` field accepts a TOTP code or a live
+  email code. The token gets `amr: ['pwd', 'otp']` in both cases.
+- Requests are limited to 5 per address and email in 10 minutes. Every request writes an
+  `otp_request` audit row.
+
+To send mail locally, run a capture server and read the messages in a browser:
+
+```bash
+npm run dev:mail      # Maildev: SMTP on 127.0.0.1:1025, web inbox on http://127.0.0.1:1080
+```
+
+Then press **Email me a code** on the sign-in screen. The message arrives in the Maildev inbox, not in
+a real mailbox. Point `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASS` at a real relay to send
+real mail. Gmail works for a demo with an app password, but it has no BAA and must not carry patient
+data. Use it only with test users.
+
 ## Run it
 
 ```bash
 npm install
 npm run dev:db        # in-memory MongoDB on 127.0.0.1:27017, no install needed
+npm run dev:mail      # local SMTP capture (Maildev), inbox on http://127.0.0.1:1080
 npm run seed          # demo tenant, users, patients, tasks, readings, submitted time entries
 npm run dev:server    # http://127.0.0.1:4000
 npm run dev:web       # http://127.0.0.1:5173
@@ -164,3 +190,4 @@ and on every pull request.
 - Ship `AuditLog` to write-once storage; keep the collection append-only.
 - Set `autoIndex` off (already done in production) and create indexes in a migration.
 - Add a BAA record per tenant (`Tenant.baaSignedAt`) before onboarding.
+- Send sign-in codes through a relay covered by a BAA. Consumer mail (Gmail, Outlook) has no BAA.

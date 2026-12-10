@@ -90,6 +90,12 @@ export const api = {
   login: (payload: LoginPayload) =>
     request<Session>('/auth/login', { method: 'POST', body: payload }),
 
+  requestEmailOtp: (payload: { tenantSlug: string; email: string }) =>
+    request<{ data: { sent: boolean } }>('/auth/email-otp/request', {
+      method: 'POST',
+      body: payload,
+    }),
+
   listPatients: (token: string, search?: string) =>
     request<Page<Patient>>(
       `/patients?limit=50${search ? `&q=${encodeURIComponent(search)}` : ''}`,

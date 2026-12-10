@@ -14,6 +14,22 @@ export function LoginPanel({ onLogin, notice }: Props) {
   const [mfaCode, setMfaCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  const requestCode = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      await api.requestEmailOtp({ tenantSlug, email });
+      setSentTo(email);
+    } catch (err) {
+      setSentTo(null);
+      setError(err instanceof Error ? err.message : 'Could not send the code');
+    } finally {
+      setSending(false);
+    }
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -87,6 +103,21 @@ export function LoginPanel({ onLogin, notice }: Props) {
         <p className="hint" id="mfa-hint">
           Code from your authenticator app.
         </p>
+
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => void requestCode()}
+          disabled={sending || busy || !email.trim() || !tenantSlug.trim()}
+        >
+          {sending ? 'Sending…' : sentTo ? 'Send another code' : 'Email me a code'}
+        </button>
+
+        {sentTo ? (
+          <p className="banner notice" role="status">
+            If {sentTo} has an account, a code is on its way. It expires in 10 minutes.
+          </p>
+        ) : null}
 
         {notice ? (
           <p className="banner notice" role="status">

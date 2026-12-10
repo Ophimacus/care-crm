@@ -20,6 +20,7 @@
     "format:check": "prettier --check .",
     "e2e": "npm run e2e --workspace packages/server",
     "dev:db": "npm run dev:db --workspace packages/server",
+    "dev:mail": "npm run dev:mail --workspace packages/server",
     "dev:server": "npm run dev --workspace packages/server",
     "dev:web": "npm run dev --workspace packages/web",
     "seed": "npm run seed --workspace packages/server"

@@ -1,10 +1,12 @@
 /**
- * End-to-end check. Starts an in-memory MongoDB, runs the real seed, starts the
- * real app, then drives the HTTP API and reads the database back.
+ * End-to-end check. Starts an in-memory MongoDB and a local SMTP capture
+ * listener, runs the real seed, starts the real app, then drives the HTTP API
+ * and reads the database back.
  *
  * Run with `npm run e2e` from the repo root. Exits non-zero on any failure.
  */
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -14,6 +16,7 @@ const PORT = 4199;
 const BASE = `http://127.0.0.1:${PORT}`;
 const DEMO_MFA_SECRET = 'JBSWY3DPEHPK3PXP';
 const DEMO_PASSWORD = 'Care#Demo2026!';
+const WEBHOOK_SECRET = 'e2e-only-webhook-secret-0123456789';
 
 const failures = [];
 const check = (label, ok, detail) => {
@@ -21,18 +24,79 @@ const check = (label, ok, detail) => {
   if (!ok) failures.push(label);
 };
 
+/** Minimal SMTP capture server so email OTP works end-to-end without Maildev. */
+function startSmtpCapture() {
+  const messages = [];
+  const server = net.createServer((socket) => {
+    let dataMode = false;
+    let body = '';
+    let buffer = '';
+    socket.write('220 care-crm.test ESMTP\r\n');
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      while (true) {
+        const idx = buffer.indexOf('\r\n');
+        if (idx === -1) break;
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        if (dataMode) {
+          if (line === '.') {
+            dataMode = false;
+            messages.push(body);
+            body = '';
+            socket.write('250 2.0.0 Ok\r\n');
+          } else {
+            body += `${line}\r\n`;
+          }
+          continue;
+        }
+        const upper = line.toUpperCase();
+        if (upper.startsWith('EHLO') || upper.startsWith('HELO')) {
+          socket.write('250-care-crm.test\r\n250 OK\r\n');
+        } else if (upper.startsWith('MAIL FROM') || upper.startsWith('RCPT TO')) {
+          socket.write('250 2.1.0 Ok\r\n');
+        } else if (upper === 'DATA') {
+          dataMode = true;
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+        } else if (upper === 'QUIT') {
+          socket.write('221 2.0.0 Bye\r\n');
+          socket.end();
+        } else {
+          socket.write('250 OK\r\n');
+        }
+      }
+    });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        port: typeof addr === 'object' && addr ? addr.port : 1025,
+        messages,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+const smtp = await startSmtpCapture();
 const mongod = await MongoMemoryServer.create({ instance: { dbName: 'care_crm' } });
 const uri = mongod.getUri('care_crm');
 console.log(`in-memory mongodb: ${uri}`);
+console.log(`smtp capture port: ${smtp.port}`);
 
 process.env.MONGODB_URI = uri;
 process.env.NODE_ENV = 'development';
 process.env.PORT = String(PORT);
 process.env.LOG_LEVEL = 'warn';
+process.env.SMTP_HOST = '127.0.0.1';
+process.env.SMTP_PORT = String(smtp.port);
+process.env.SMTP_SECURE = 'false';
 // The check must run with no .env file (CI has none), so it supplies its own
 // throwaway secrets. Real deployments get these from a secret store.
 process.env.JWT_SECRET ??= 'e2e-only-jwt-secret-0123456789abcdef';
-process.env.WEBHOOK_SECRET ??= 'e2e-only-webhook-secret-0123456789';
+process.env.WEBHOOK_SECRET ??= WEBHOOK_SECRET;
 process.env.REQUIRE_MFA ??= 'true';
 
 const seedExit = await new Promise((resolve) => {
@@ -45,6 +109,7 @@ const seedExit = await new Promise((resolve) => {
 });
 if (seedExit !== 0) {
   console.error(`seed failed with exit code ${seedExit}`);
+  await smtp.close();
   await mongod.stop();
   process.exit(1);
 }
@@ -52,6 +117,7 @@ if (seedExit !== 0) {
 const { Types } = await import('mongoose');
 const { connectDatabase, disconnectDatabase } = await import('../dist/db/connect.js');
 const { createApp } = await import('../dist/app.js');
+const { signPayload } = await import('../dist/lib/hmac.js');
 const { currentTotp } = await import('../dist/lib/totp.js');
 const { hashPassword } = await import('../dist/lib/password.js');
 const { AuditLog } = await import('../dist/models/auditLog.js');
@@ -71,25 +137,42 @@ const call = async (label, route, init) => {
   return { status: response.status, body };
 };
 
-const post = (token, body) => ({
-  method: 'POST',
+const requestWithToken = (method, token, body) => ({
+  method,
   headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
   body: JSON.stringify(body),
 });
 
-const loginAs = (tenantSlug, email) =>
-  call(`login ${tenantSlug}`, '/api/v1/auth/login', {
+const post = (token, body) => requestWithToken('POST', token, body);
+const patch = (token, body) => requestWithToken('PATCH', token, body);
+
+const loginAs = (tenantSlug, email, mfaCode = currentTotp(DEMO_MFA_SECRET)) =>
+  call(`login ${email}`, '/api/v1/auth/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       tenantSlug,
       email,
       password: DEMO_PASSWORD,
-      mfaCode: currentTotp(DEMO_MFA_SECRET),
+      mfaCode,
     }),
   });
 
+const postWebhook = (source, bodyObj, overrideSignature) => {
+  const raw = JSON.stringify(bodyObj);
+  const signature = overrideSignature ?? signPayload(WEBHOOK_SECRET, Buffer.from(raw, 'utf8'));
+  return call(`webhook ${source}`, `/api/v1/integrations/${source}/observations`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-webhook-signature': signature,
+    },
+    body: raw,
+  });
+};
+
 try {
+  // 1. TOTP login & patient/observation/audit/tenant isolation
   const login = await loginAs('demo-clinic', 'admin@demo-clinic.test');
   check('login returns 200', login.status === 200);
   const token = login.body?.token;
@@ -148,6 +231,229 @@ try {
     readings.status === 200 && readings.body?.data?.length === 1,
   );
 
+  // 2. Email OTP end-to-end flow (request -> capture SMTP -> login -> reuse rejected)
+  const otpReq = await call('request email otp', '/api/v1/auth/email-otp/request', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      tenantSlug: 'demo-clinic',
+      email: 'coordinator@demo-clinic.test',
+    }),
+  });
+  check('email OTP request returns 202', otpReq.status === 202 && otpReq.body?.data?.sent === true);
+  const lastMail = smtp.messages[smtp.messages.length - 1] ?? '';
+  const codeMatch = lastMail.match(/Your sign-in code is (\d{6})\./);
+  check('email OTP mail delivered with 6-digit code', Boolean(codeMatch));
+  const emailCode = codeMatch?.[1] ?? '000000';
+
+  const coordinatorLogin = await loginAs('demo-clinic', 'coordinator@demo-clinic.test', emailCode);
+  check('login with email OTP returns 200', coordinatorLogin.status === 200);
+  const coordToken = coordinatorLogin.body?.token;
+  if (!coordToken) throw new Error('coordinator login did not return a token');
+
+  const reuseOtp = await loginAs('demo-clinic', 'coordinator@demo-clinic.test', emailCode);
+  check('reusing email OTP returns 401', reuseOtp.status === 401);
+
+  const unknownOtp = await call('request otp unknown user', '/api/v1/auth/email-otp/request', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      tenantSlug: 'demo-clinic',
+      email: 'nobody@demo-clinic.test',
+    }),
+  });
+  check(
+    'unknown user OTP request still returns 202 and sends no mail',
+    unknownOtp.status === 202 && smtp.messages.length === 1,
+  );
+
+  // 3. Task creation, valid transition + note, invalid transition 409
+  const createdTask = await call(
+    'create task',
+    '/api/v1/tasks',
+    post(coordToken, {
+      patientId,
+      type: 'outreach',
+      title: 'Follow up on initial CCM enrollment',
+      priority: 'high',
+    }),
+  );
+  check('create task returns 201', createdTask.status === 201);
+  const taskId = createdTask.body?.data?.id;
+  if (!taskId) throw new Error('task create did not return an id');
+
+  const movedTask = await call(
+    'start task with handoff note',
+    `/api/v1/tasks/${taskId}`,
+    patch(coordToken, {
+      status: 'in_progress',
+      note: 'Left voicemail for patient.',
+    }),
+  );
+  check(
+    'valid task transition + note returns 200',
+    movedTask.status === 200 &&
+      movedTask.body?.data?.status === 'in_progress' &&
+      movedTask.body?.data?.notes?.length === 1,
+  );
+
+  const badTaskMove = await call(
+    'invalid task transition in_progress -> open',
+    `/api/v1/tasks/${taskId}`,
+    patch(coordToken, { status: 'open' }),
+  );
+  check('invalid task transition returns 409', badTaskMove.status === 409);
+
+  // 4. Time entries create + billing review (reject validation, reject, approve, conflict)
+  const billingLogin = await loginAs('demo-clinic', 'billing@demo-clinic.test');
+  check('billing login returns 200', billingLogin.status === 200);
+  const billingToken = billingLogin.body?.token;
+  if (!billingToken) throw new Error('billing login did not return a token');
+
+  const entryOne = await call(
+    'create time entry 1',
+    '/api/v1/time-entries',
+    post(coordToken, {
+      patientId,
+      program: 'CCM',
+      serviceDate: '2026-12-05',
+      minutes: 25,
+      activity: 'care_coordination',
+      note: 'Medication reconciliation outreach.',
+    }),
+  );
+  check('create time entry returns 201', entryOne.status === 201);
+  const entryOneId = entryOne.body?.data?.id;
+  if (!entryOneId) throw new Error('time entry create did not return an id');
+
+  const rejectNoReason = await call(
+    'reject time entry without reason',
+    `/api/v1/time-entries/${entryOneId}/review`,
+    post(billingToken, { decision: 'reject' }),
+  );
+  check('reject without reason returns 400', rejectNoReason.status === 400);
+
+  const rejectOk = await call(
+    'reject time entry with reason',
+    `/api/v1/time-entries/${entryOneId}/review`,
+    post(billingToken, { decision: 'reject', reason: 'Missing start/stop details.' }),
+  );
+  check(
+    'reject with reason returns 200',
+    rejectOk.status === 200 && rejectOk.body?.data?.status === 'rejected',
+  );
+
+  const entryTwo = await call(
+    'create time entry 2',
+    '/api/v1/time-entries',
+    post(coordToken, {
+      patientId,
+      program: 'CCM',
+      serviceDate: '2026-12-06',
+      minutes: 20,
+      activity: 'outreach',
+    }),
+  );
+  const entryTwoId = entryTwo.body?.data?.id;
+  const approveOk = await call(
+    'approve time entry',
+    `/api/v1/time-entries/${entryTwoId}/review`,
+    post(billingToken, { decision: 'approve' }),
+  );
+  check(
+    'approve time entry returns 200',
+    approveOk.status === 200 && approveOk.body?.data?.status === 'approved',
+  );
+
+  const reReview = await call(
+    're-review approved time entry',
+    `/api/v1/time-entries/${entryTwoId}/review`,
+    post(billingToken, { decision: 'approve' }),
+  );
+  check('re-reviewing decided time entry returns 409', reReview.status === 409);
+
+  // 5. Governed webhook ingest (invalid sig, FHIR, HL7, device, duplicate idempotency)
+  const nowIso = new Date().toISOString();
+  const badSig = await postWebhook(
+    'device',
+    { eventId: 'bad-sig-1', tenantSlug: 'demo-clinic', sentAt: nowIso, payload: {} },
+    '0'.repeat(64),
+  );
+  check('webhook with invalid signature returns 401', badSig.status === 401);
+
+  const deviceBody = {
+    eventId: 'dev-evt-1',
+    tenantSlug: 'demo-clinic',
+    sentAt: nowIso,
+    payload: {
+      deviceId: 'scale-01',
+      readings: [
+        {
+          id: 'scale-r1',
+          patientId: 'MRN-2001',
+          type: 'weight',
+          value: 165,
+          unit: 'lb',
+          measuredAt: nowIso,
+        },
+      ],
+    },
+  };
+  const deviceIngest = await postWebhook('device', deviceBody);
+  check(
+    'device webhook returns 202 and inserts 1 reading',
+    deviceIngest.status === 202 && deviceIngest.body?.inserted === 1,
+  );
+
+  const deviceDup = await postWebhook('device', deviceBody);
+  check(
+    'duplicate webhook eventId returns 200 duplicate',
+    deviceDup.status === 200 && deviceDup.body?.status === 'duplicate',
+  );
+
+  const fhirIngest = await postWebhook('fhir', {
+    eventId: 'fhir-evt-1',
+    tenantSlug: 'demo-clinic',
+    sentAt: nowIso,
+    payload: {
+      resourceType: 'Bundle',
+      entry: [
+        {
+          resource: {
+            resourceType: 'Observation',
+            id: 'fhir-obs-1',
+            code: { coding: [{ code: '59408-5' }] },
+            subject: { identifier: { value: 'MRN-2001' } },
+            effectiveDateTime: nowIso,
+            valueQuantity: { value: 98 },
+          },
+        },
+      ],
+    },
+  });
+  check(
+    'FHIR webhook returns 202 and inserts 1 reading',
+    fhirIngest.status === 202 && fhirIngest.body?.inserted === 1,
+  );
+
+  const hl7Now = nowIso.replace(/[-:T]/g, '').slice(0, 14);
+  const hl7Ingest = await postWebhook('hl7v2', {
+    eventId: 'hl7-evt-1',
+    tenantSlug: 'demo-clinic',
+    sentAt: nowIso,
+    payload: [
+      `MSH|^~\\&|EHR|FAC|CRM|FAC|${hl7Now}||ORU^R01|MSG100|P|2.5.1`,
+      'PID|1||MRN-2001||Patient^Test',
+      `OBX|1|NM|8480-6^Systolic|bp1|128|mmHg|||||F|||${hl7Now}`,
+      `OBX|2|NM|8462-4^Diastolic|bp1|82|mmHg|||||F|||${hl7Now}`,
+    ].join('\r'),
+  });
+  check(
+    'HL7 v2 webhook returns 202 and inserts 1 reading',
+    hl7Ingest.status === 202 && hl7Ingest.body?.inserted === 1,
+  );
+
+  // 6. Audit & DB assertions
   const audit = await call('list audit logs', '/api/v1/audit-logs?limit=50', {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -160,8 +466,12 @@ try {
   const observationAudit = auditRows.filter(
     (row) => row.resourceType === 'observation' && row.resourceId === reading.body?.data?.id,
   );
+  const otpAudit = auditRows.filter((row) => row.action === 'otp_request');
+  const webhookAudit = auditRows.filter((row) => row.resourceType === 'webhook');
   check('audit row written for the patient create', patientAudit.length === 1);
   check('audit row written for the reading create', observationAudit.length === 1);
+  check('audit row written for email OTP request', otpAudit.length === 1);
+  check('audit rows written for webhook ingests', webhookAudit.length === 3);
   check(
     'audit rows store field names, not values',
     [...patientAudit, ...observationAudit].every(
@@ -172,8 +482,15 @@ try {
   const storedObservation = await Observation.find({
     patientId: new Types.ObjectId(patientId),
   }).lean();
-  check('database holds exactly one reading', storedObservation.length === 1);
-  check('stored reading keeps the values sent', storedObservation[0]?.systolic === 142);
+  check(
+    'database holds 4 readings (1 manual + 3 webhooks)',
+    storedObservation.length === 4,
+    `got ${storedObservation.length}`,
+  );
+  const manualObs = storedObservation.find((obs) => obs.source === 'manual');
+  check('stored manual reading keeps values sent', manualObs?.systolic === 142);
+  const weightObs = storedObservation.find((obs) => obs.type === 'weight');
+  check('device weight converted 165 lb -> 74.84 kg', weightObs?.weightKg === 74.84);
 
   const storedPatient = await Patient.findById(patientId).lean();
   check('patient is stored in the demo tenant', storedPatient?.mrn === 'MRN-2001');
@@ -216,6 +533,7 @@ try {
   httpServer.close();
   await disconnectDatabase();
   await mongod.stop();
+  await smtp.close();
 }
 
 if (failures.length > 0) {

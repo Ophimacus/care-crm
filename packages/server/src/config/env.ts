@@ -17,6 +17,21 @@ const EnvSchema = z.object({
   ACCESS_TOKEN_TTL: z.string().min(2).default('15m'),
   WEB_ORIGIN: z.string().min(1).default('http://127.0.0.1:5173'),
   WEBHOOK_SECRET: z.string().min(16, 'WEBHOOK_SECRET must be at least 16 characters'),
+
+  /** SMTP relay. Defaults to a local capture server (Maildev) for development. */
+  SMTP_HOST: z.string().min(1).default('127.0.0.1'),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+  SMTP_SECURE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASS: z.string().min(1).optional(),
+  MAIL_FROM: z.string().min(3).default('Care CRM <no-reply@care-crm.test>'),
+
+  /** Email one-time code lifetime and an optional separate hash key. */
+  OTP_TTL_MINUTES: z.coerce.number().int().min(1).max(30).default(10),
+  OTP_PEPPER: z.string().min(16).optional(),
   /** HIPAA posture: every token must come from an MFA login. Off only for local dev. */
   REQUIRE_MFA: z
     .enum(['true', 'false'])
