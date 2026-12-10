@@ -42,6 +42,7 @@ export function TimeEntryPanel({
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [approveId, setApproveId] = useState<string | null>(null);
   const [rejectId, setRejectId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
 
@@ -115,6 +116,7 @@ export function TimeEntryPanel({
         ...(text && text.trim() ? { reason: text.trim() } : {}),
       });
       setRejectId(null);
+      setApproveId(null);
       setReason('');
       await load();
       onSuccess(decision === 'approve' ? 'Time entry approved.' : 'Time entry rejected.');
@@ -254,7 +256,11 @@ export function TimeEntryPanel({
                 <button
                   type="button"
                   disabled={busyId === entry.id}
-                  onClick={() => void review(entry, 'approve')}
+                  onClick={() => {
+                    setApproveId(approveId === entry.id ? null : entry.id);
+                    setRejectId(null);
+                    setReason('');
+                  }}
                 >
                   Approve
                 </button>
@@ -264,10 +270,35 @@ export function TimeEntryPanel({
                   disabled={busyId === entry.id}
                   onClick={() => {
                     setRejectId(rejectId === entry.id ? null : entry.id);
+                    setApproveId(null);
                     setReason('');
                   }}
                 >
                   Reject
+                </button>
+              </div>
+            ) : null}
+
+            {canReview && approveId === entry.id ? (
+              <div className="actions">
+                <span className="hint">
+                  Approval records your review decision. Final billing sign-off remains with the
+                  practice.
+                </span>
+                <button
+                  type="button"
+                  disabled={busyId === entry.id}
+                  onClick={() => void review(entry, 'approve')}
+                >
+                  Confirm approve
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={busyId === entry.id}
+                  onClick={() => setApproveId(null)}
+                >
+                  Cancel
                 </button>
               </div>
             ) : null}

@@ -9,6 +9,7 @@ interface Props {
   token: string;
   tasks: Task[];
   patients: Patient[];
+  loading: boolean;
   canWrite: boolean;
   onChanged: () => void;
   onSuccess: (message: string) => void;
@@ -27,6 +28,7 @@ export function TaskPanel({
   token,
   tasks,
   patients,
+  loading,
   canWrite,
   onChanged,
   onSuccess,
@@ -235,7 +237,7 @@ export function TaskPanel({
                 <ul className="notes">
                   {task.notes.map((note, index) => (
                     <li key={`${task.id}-note-${index}`}>
-                      {note.body} · {new Date(note.at).toLocaleDateString()}
+                      {note.body} · {new Date(note.at).toLocaleString()}
                     </li>
                   ))}
                 </ul>
@@ -326,7 +328,12 @@ export function TaskPanel({
             ) : null}
           </li>
         ))}
-        {tasks.length === 0 ? (
+        {loading && tasks.length === 0 ? (
+          <li className="empty" aria-live="polite">
+            <strong>Loading tasks…</strong>
+          </li>
+        ) : null}
+        {!loading && tasks.length === 0 ? (
           <li className="empty">
             <strong>Queue is empty</strong>
             New tasks from the care team show up here.

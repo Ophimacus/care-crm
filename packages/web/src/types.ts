@@ -92,6 +92,7 @@ export interface AuditLogEntry {
   changedFields: string[];
   outcome: string;
   requestId?: string;
+  entryHash?: string;
   at: string;
 }
 

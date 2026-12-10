@@ -298,6 +298,7 @@ export function App() {
               token={session.token}
               tasks={tasks}
               patients={patients}
+              loading={loadingData}
               canWrite={canWriteTasks}
               onChanged={() => void refresh(session)}
               onSuccess={notifySuccess}

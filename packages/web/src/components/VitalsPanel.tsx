@@ -13,6 +13,14 @@ interface Props {
 
 const TYPES = ['blood_pressure', 'heart_rate', 'weight', 'spo2', 'glucose'];
 
+const TYPE_LABELS: Record<string, string> = {
+  blood_pressure: 'Blood pressure',
+  heart_rate: 'Heart rate',
+  weight: 'Weight',
+  spo2: 'SpO2',
+  glucose: 'Glucose',
+};
+
 const localNow = (): string => {
   const now = new Date();
   const offset = now.getTimezoneOffset() * 60_000;
@@ -73,6 +81,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
     glucoseMgDl: '',
   });
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!patient) {
@@ -80,6 +89,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
       return;
     }
     let active = true;
+    setLoading(true);
     api
       .listObservations(token, patient.id)
       .then((page) => {
@@ -87,6 +97,9 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
       })
       .catch((err: unknown) => {
         if (active) onError(err instanceof Error ? err.message : 'Could not load readings');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
@@ -254,7 +267,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
         </form>
       ) : null}
 
-      <ul className="list">
+      <ul className="list" aria-busy={loading}>
         {observations.map((observation, index) => {
           const flag = flagFor(observation);
           const previous = observations[index + 1];
@@ -263,7 +276,7 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
           return (
             <li key={observation.id} className="reading">
               <span>
-                {describe(observation)}
+                {TYPE_LABELS[observation.type] ?? observation.type} · {describe(observation)}
                 {flag ? (
                   <>
                     {' '}
@@ -280,7 +293,12 @@ export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: P
             </li>
           );
         })}
-        {observations.length === 0 ? (
+        {loading ? (
+          <li className="empty" aria-live="polite">
+            <strong>Loading readings…</strong>
+          </li>
+        ) : null}
+        {!loading && observations.length === 0 ? (
           <li className="empty">
             <strong>No readings yet</strong>
             {canCreate ? 'Add the first reading above.' : 'No vitals recorded for this patient.'}

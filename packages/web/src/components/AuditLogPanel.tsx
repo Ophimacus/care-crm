@@ -85,6 +85,8 @@ export function AuditLogPanel({ token, onError }: Props) {
               </p>
               <p className="muted">
                 fields: {entry.changedFields.length > 0 ? entry.changedFields.join(', ') : 'none'}
+                {entry.resourceId ? ` · record ${entry.resourceId.slice(0, 8)}` : ''}
+                {entry.entryHash ? ` · hash ${entry.entryHash.slice(0, 8)}` : ''}
                 {entry.requestId ? ` · request ${entry.requestId.slice(0, 8)}` : ''}
               </p>
             </div>
