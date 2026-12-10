@@ -2,13 +2,17 @@ type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'neutral';
 
 const TONES: Record<string, Tone> = {
   active: 'ok',
+  enrolled: 'ok',
   approved: 'ok',
   done: 'ok',
   success: 'ok',
   discharged: 'neutral',
+  cancelled: 'neutral',
+  draft: 'neutral',
   open: 'neutral',
   submitted: 'info',
   in_progress: 'info',
+  paused: 'warn',
   pending: 'warn',
   blocked: 'warn',
   on_hold: 'warn',

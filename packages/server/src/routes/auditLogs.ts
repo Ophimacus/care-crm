@@ -1,11 +1,12 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import { Types } from 'mongoose';
+import { z } from 'zod';
 import { paginationMeta, toSkip } from '../contracts/common.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole, requireScope } from '../middleware/rbac.js';
 import { validate, validatedQuery } from '../middleware/validate.js';
 import { AuditLog, type AuditLogDoc } from '../models/auditLog.js';
+import { verifyTenantAuditChain } from '../services/auditService.js';
 
 export const auditLogsRouter = Router();
 
@@ -21,6 +22,21 @@ const ListAuditQuerySchema = z
   .strict();
 
 type ListAuditQuery = z.infer<typeof ListAuditQuerySchema>;
+
+const toAuditDto = (doc: AuditLogDoc) => ({
+  id: String(doc._id),
+  actorId: doc.actorId ? String(doc.actorId) : undefined,
+  actorRoles: doc.actorRoles,
+  action: doc.action,
+  resourceType: doc.resourceType,
+  resourceId: doc.resourceId,
+  changedFields: doc.changedFields,
+  outcome: doc.outcome,
+  requestId: doc.requestId,
+  prevHash: doc.prevHash,
+  entryHash: doc.entryHash,
+  at: new Date(doc.createdAt).toISOString(),
+});
 
 /** Read-only. There is no endpoint that edits or deletes an audit record. */
 auditLogsRouter.get(
@@ -46,19 +62,37 @@ auditLogsRouter.get(
     ]);
 
     res.json({
-      data: docs.map((doc) => ({
-        id: String(doc._id),
-        actorId: doc.actorId ? String(doc.actorId) : undefined,
-        actorRoles: doc.actorRoles,
-        action: doc.action,
-        resourceType: doc.resourceType,
-        resourceId: doc.resourceId,
-        changedFields: doc.changedFields,
-        outcome: doc.outcome,
-        requestId: doc.requestId,
-        at: new Date(doc.createdAt).toISOString(),
-      })),
+      data: docs.map(toAuditDto),
       meta: paginationMeta(query.page, query.limit, total),
     });
+  },
+);
+
+/** Regulator / SIEM NDJSON export of the append-only audit trail. */
+auditLogsRouter.get(
+  '/export',
+  requireRole('org_admin', 'auditor'),
+  requireScope('user/AuditLog.rs'),
+  async (req, res) => {
+    const auth = req.auth!;
+    const docs = await AuditLog.find({ tenantId: new Types.ObjectId(auth.tenantId) })
+      .sort({ _id: 1 })
+      .lean<AuditLogDoc[]>();
+
+    res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('content-disposition', 'attachment; filename="audit-logs.ndjson"');
+    res.send(docs.map((doc) => JSON.stringify(toAuditDto(doc))).join('\n'));
+  },
+);
+
+/** Verifies the tenant's hash-chained audit ledger has no gaps or tampering. */
+auditLogsRouter.get(
+  '/verify',
+  requireRole('org_admin', 'auditor'),
+  requireScope('user/AuditLog.rs'),
+  async (req, res) => {
+    const auth = req.auth!;
+    const result = await verifyTenantAuditChain(auth.tenantId);
+    res.json({ data: result });
   },
 );

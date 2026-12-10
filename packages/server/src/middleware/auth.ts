@@ -1,8 +1,8 @@
 import type { RequestHandler } from 'express';
-import jwt from 'jsonwebtoken';
-import { env } from '../config/env.js';
 import { TokenPayloadSchema } from '../contracts/auth.js';
+import { env } from '../config/env.js';
 import { AppError, unauthenticated } from '../lib/errors.js';
+import { verifyJwt } from '../lib/jwtKeys.js';
 
 /**
  * Verifies the bearer token, then requires that MFA was part of the login.
@@ -19,11 +19,7 @@ export function authenticate(): RequestHandler {
     const token = header.slice('Bearer '.length).trim();
     let decoded: unknown;
     try {
-      decoded = jwt.verify(token, env.JWT_SECRET, {
-        issuer: env.JWT_ISSUER,
-        audience: env.JWT_AUDIENCE,
-        algorithms: ['HS256'],
-      });
+      decoded = verifyJwt(token);
     } catch {
       next(unauthenticated('Token is invalid or expired.'));
       return;

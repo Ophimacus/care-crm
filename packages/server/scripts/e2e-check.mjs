@@ -6,7 +6,10 @@
  * Run with `npm run e2e` from the repo root. Exits non-zero on any failure.
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -80,6 +83,9 @@ function startSmtpCapture() {
   });
 }
 
+const tempDir = await mkdtemp(path.join(os.tmpdir(), 'care-crm-e2e-'));
+const auditWormFile = path.join(tempDir, 'audit-worm.ndjson');
+
 const smtp = await startSmtpCapture();
 const mongod = await MongoMemoryServer.create({ instance: { dbName: 'care_crm' } });
 const uri = mongod.getUri('care_crm');
@@ -90,6 +96,10 @@ process.env.MONGODB_URI = uri;
 process.env.NODE_ENV = 'development';
 process.env.PORT = String(PORT);
 process.env.LOG_LEVEL = 'warn';
+process.env.JWT_ALGORITHM = 'RS256';
+process.env.RATE_LIMIT_STORE = 'mongo';
+process.env.AUDIT_SINK_FILE = auditWormFile;
+process.env.AUDIT_SINK_REQUIRED = 'true';
 process.env.SMTP_HOST = '127.0.0.1';
 process.env.SMTP_PORT = String(smtp.port);
 process.env.SMTP_SECURE = 'false';
@@ -99,18 +109,30 @@ process.env.JWT_SECRET ??= 'e2e-only-jwt-secret-0123456789abcdef';
 process.env.WEBHOOK_SECRET ??= WEBHOOK_SECRET;
 process.env.REQUIRE_MFA ??= 'true';
 
-const seedExit = await new Promise((resolve) => {
-  const child = spawn(process.execPath, ['dist/scripts/seed.js'], {
-    cwd: serverDir,
-    env: { ...process.env, MONGODB_URI: uri },
-    stdio: 'inherit',
+const runScript = (scriptRel, extraEnv = {}) =>
+  new Promise((resolve) => {
+    const child = spawn(process.execPath, [scriptRel], {
+      cwd: serverDir,
+      env: { ...process.env, MONGODB_URI: uri, ...extraEnv },
+      stdio: 'inherit',
+    });
+    child.on('exit', (code) => resolve(code));
   });
-  child.on('exit', (code) => resolve(code));
+
+// Verify seed refuses to run in production
+const prodSeedExit = await runScript('dist/scripts/seed.js', {
+  NODE_ENV: 'production',
+  JWT_PRIVATE_KEY: 'unused-for-seed-guard-check',
+  JWT_PUBLIC_KEY: 'unused-for-seed-guard-check',
 });
+check('seed refuses to run when NODE_ENV=production', prodSeedExit !== 0);
+
+const seedExit = await runScript('dist/scripts/seed.js');
 if (seedExit !== 0) {
   console.error(`seed failed with exit code ${seedExit}`);
   await smtp.close();
   await mongod.stop();
+  await rm(tempDir, { recursive: true, force: true });
   process.exit(1);
 }
 
@@ -123,6 +145,7 @@ const { hashPassword } = await import('../dist/lib/password.js');
 const { AuditLog } = await import('../dist/models/auditLog.js');
 const { Observation } = await import('../dist/models/observation.js');
 const { Patient } = await import('../dist/models/patient.js');
+const { RateLimitBucket } = await import('../dist/models/rateLimitBucket.js');
 const { Tenant } = await import('../dist/models/tenant.js');
 const { User } = await import('../dist/models/user.js');
 
@@ -132,9 +155,15 @@ await new Promise((resolve) => httpServer.once('listening', resolve));
 
 const call = async (label, route, init) => {
   const response = await fetch(BASE + route, init);
-  const body = await response.json().catch(() => null);
+  const text = await response.text();
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
   console.log(`  ${label}: ${response.status}`);
-  return { status: response.status, body };
+  return { status: response.status, body, text };
 };
 
 const requestWithToken = (method, token, body) => ({
@@ -172,12 +201,65 @@ const postWebhook = (source, bodyObj, overrideSignature) => {
 };
 
 try {
-  // 1. TOTP login & patient/observation/audit/tenant isolation
-  const login = await loginAs('demo-clinic', 'admin@demo-clinic.test');
-  check('login returns 200', login.status === 200);
-  const token = login.body?.token;
-  if (!token) throw new Error('login did not return a token');
+  // 0. JWKS & SMART configuration discovery
+  const jwks = await call('get jwks', '/.well-known/jwks.json');
+  check(
+    'JWKS exposes RS256 public key',
+    jwks.status === 200 &&
+      jwks.body?.keys?.[0]?.alg === 'RS256' &&
+      jwks.body?.keys?.[0]?.kty === 'RSA',
+  );
 
+  const smartCfg = await call('get smart-configuration', '/.well-known/smart-configuration');
+  check(
+    'SMART discovery advertises S256 PKCE and endpoints',
+    smartCfg.status === 200 &&
+      smartCfg.body?.code_challenge_methods_supported?.includes('S256') &&
+      typeof smartCfg.body?.token_endpoint === 'string',
+  );
+
+  // 1. TOTP login, refresh rotation, reuse revocation, and logout
+  const login = await loginAs('demo-clinic', 'admin@demo-clinic.test');
+  check(
+    'login returns 200 with refreshToken',
+    login.status === 200 && Boolean(login.body?.refreshToken),
+  );
+  const token = login.body?.token;
+  const refresh1 = login.body?.refreshToken;
+  if (!token || !refresh1) throw new Error('login did not return access + refresh token');
+
+  const refreshed = await call('refresh session', '/api/v1/auth/refresh', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ refreshToken: refresh1 }),
+  });
+  check(
+    'refresh rotates token pair',
+    refreshed.status === 200 &&
+      Boolean(refreshed.body?.token) &&
+      Boolean(refreshed.body?.refreshToken) &&
+      refreshed.body?.refreshToken !== refresh1,
+  );
+  const refresh2 = refreshed.body?.refreshToken;
+
+  const replayRefresh = await call('replay rotated refresh token', '/api/v1/auth/refresh', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ refreshToken: refresh1 }),
+  });
+  check(
+    'replaying rotated refresh token returns 401 and revokes family',
+    replayRefresh.status === 401,
+  );
+
+  const familyRevoked = await call('use token from revoked family', '/api/v1/auth/refresh', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ refreshToken: refresh2 }),
+  });
+  check('token family invalidated after reuse detection', familyRevoked.status === 401);
+
+  // 2. Patient CRUD + search + observations + date range filter
   const list = await call('list patients', '/api/v1/patients', {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -198,6 +280,24 @@ try {
   check('create patient returns 201', created.status === 201);
   const patientId = created.body?.data?.id;
   if (!patientId) throw new Error('patient create did not return an id');
+
+  const searchPatient = await call('search patients ?q=MRN-2001', '/api/v1/patients?q=MRN-2001', {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  check(
+    'patient search returns matching MRN',
+    searchPatient.status === 200 && searchPatient.body?.data?.length === 1,
+  );
+
+  const patchedPatient = await call(
+    'update patient status',
+    `/api/v1/patients/${patientId}`,
+    patch(token, { phone: '+1 555 0177' }),
+  );
+  check(
+    'patch patient updates phone',
+    patchedPatient.status === 200 && patchedPatient.body?.data?.phone === '+1 555 0177',
+  );
 
   const reading = await call(
     'post reading 142/91',
@@ -223,15 +323,121 @@ try {
   );
   check('out-of-bounds reading is rejected with 400', outOfBounds.status === 400);
 
-  const readings = await call('list readings', `/api/v1/patients/${patientId}/observations`, {
-    headers: { authorization: `Bearer ${token}` },
-  });
+  const fromIso = new Date(Date.now() - 60_000).toISOString();
+  const toIso = new Date(Date.now() + 60_000).toISOString();
+  const readings = await call(
+    'list readings with date range',
+    `/api/v1/patients/${patientId}/observations?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`,
+    {
+      headers: { authorization: `Bearer ${token}` },
+    },
+  );
   check(
-    'only the valid reading is stored',
+    'only the valid reading is stored (trusted date filter works)',
     readings.status === 200 && readings.body?.data?.length === 1,
   );
 
-  // 2. Email OTP end-to-end flow (request -> capture SMTP -> login -> reuse rejected)
+  // 3. OAuth 2.0 / SMART on FHIR Authorization Code + PKCE flow
+  const verifier = 'smart-pkce-verifier-0123456789abcdef0123456789abcdef';
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const redirectUri = 'http://127.0.0.1:5173/oauth/callback';
+  const scope = 'openid fhirUser launch/patient patient/Patient.rs patient/Observation.rs';
+
+  const authCheck = await call(
+    'oauth authorize GET',
+    `/api/v1/oauth/authorize?response_type=code&client_id=smart-ehr-demo&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(scope)}&state=xyz12345&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`,
+  );
+  check('OAuth authorize GET validates client and PKCE', authCheck.status === 200);
+
+  const authSubmit = await call('oauth authorize POST', '/api/v1/oauth/authorize', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      response_type: 'code',
+      client_id: 'smart-ehr-demo',
+      redirect_uri: redirectUri,
+      scope,
+      state: 'xyz12345',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      nonce: 'nonce-abc-123',
+      patient: patientId,
+      tenantSlug: 'demo-clinic',
+      email: 'admin@demo-clinic.test',
+      password: DEMO_PASSWORD,
+      mfaCode: currentTotp(DEMO_MFA_SECRET),
+    }),
+  });
+  check(
+    'OAuth authorize POST issues authorization code',
+    authSubmit.status === 200 && Boolean(authSubmit.body?.data?.code),
+  );
+  const authCode = authSubmit.body?.data?.code;
+
+  const badPkce = await call('oauth token wrong verifier', '/api/v1/oauth/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: authCode,
+      redirect_uri: redirectUri,
+      client_id: 'smart-ehr-demo',
+      code_verifier: 'wrong-verifier-0123456789abcdef0123456789abcdef0123',
+    }),
+  });
+  check('OAuth token rejects mismatched PKCE verifier with 401', badPkce.status === 401);
+
+  // Re-issue a fresh code for valid exchange (previous single-use code was consumed on mismatch attempt)
+  const authSubmit2 = await call('oauth authorize POST #2', '/api/v1/oauth/authorize', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      response_type: 'code',
+      client_id: 'smart-ehr-demo',
+      redirect_uri: redirectUri,
+      scope,
+      state: 'xyz12345',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      nonce: 'nonce-abc-123',
+      patient: patientId,
+      tenantSlug: 'demo-clinic',
+      email: 'admin@demo-clinic.test',
+      password: DEMO_PASSWORD,
+      mfaCode: currentTotp(DEMO_MFA_SECRET),
+    }),
+  });
+  const authCode2 = authSubmit2.body?.data?.code;
+
+  const tokenExchange = await call('oauth token exchange', '/api/v1/oauth/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: authCode2,
+      redirect_uri: redirectUri,
+      client_id: 'smart-ehr-demo',
+      code_verifier: verifier,
+    }),
+  });
+  check(
+    'OAuth token returns access_token, id_token, patient, and refresh_token',
+    tokenExchange.status === 200 &&
+      Boolean(tokenExchange.body?.access_token) &&
+      Boolean(tokenExchange.body?.id_token) &&
+      tokenExchange.body?.patient === patientId &&
+      Boolean(tokenExchange.body?.refresh_token),
+  );
+
+  const userinfo = await call('oauth userinfo', '/api/v1/oauth/userinfo', {
+    headers: { authorization: `Bearer ${tokenExchange.body?.access_token}` },
+  });
+  check(
+    'OAuth userinfo returns Practitioner claim',
+    userinfo.status === 200 && Boolean(userinfo.body?.fhirUser),
+  );
+
+  // 4. Email OTP end-to-end flow (request -> capture SMTP -> login -> reuse rejected)
   const otpReq = await call('request email otp', '/api/v1/auth/email-otp/request', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -267,7 +473,7 @@ try {
     unknownOtp.status === 202 && smtp.messages.length === 1,
   );
 
-  // 3. Task creation, valid transition + note, invalid transition 409
+  // 5. Task creation, valid transition + note, invalid transition 409
   const createdTask = await call(
     'create task',
     '/api/v1/tasks',
@@ -304,7 +510,7 @@ try {
   );
   check('invalid task transition returns 409', badTaskMove.status === 409);
 
-  // 4. Time entries create + billing review (reject validation, reject, approve, conflict)
+  // 6. Time entries create + billing review (reject validation, reject, approve, conflict)
   const billingLogin = await loginAs('demo-clinic', 'billing@demo-clinic.test');
   check('billing login returns 200', billingLogin.status === 200);
   const billingToken = billingLogin.body?.token;
@@ -372,7 +578,7 @@ try {
   );
   check('re-reviewing decided time entry returns 409', reReview.status === 409);
 
-  // 5. Governed webhook ingest (invalid sig, FHIR, HL7, device, duplicate idempotency)
+  // 7. Governed webhook ingest (invalid sig, FHIR, HL7, device, duplicate idempotency)
   const nowIso = new Date().toISOString();
   const badSig = await postWebhook(
     'device',
@@ -453,11 +659,36 @@ try {
     hl7Ingest.status === 202 && hl7Ingest.body?.inserted === 1,
   );
 
-  // 6. Audit & DB assertions
+  // 8. Audit hash chain verification, NDJSON export, WORM sink, and Mongo rate limit buckets
   const audit = await call('list audit logs', '/api/v1/audit-logs?limit=50', {
     headers: { authorization: `Bearer ${token}` },
   });
   check('audit log read returns 200', audit.status === 200);
+
+  const auditVerify = await call('verify audit chain', '/api/v1/audit-logs/verify', {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  check(
+    'audit hash chain verifies intact',
+    auditVerify.status === 200 && auditVerify.body?.data?.valid === true,
+  );
+
+  const auditExport = await call('export audit NDJSON', '/api/v1/audit-logs/export', {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  check(
+    'audit NDJSON export returns lines',
+    auditExport.status === 200 && auditExport.text.trim().split('\n').length >= 10,
+  );
+
+  const wormContent = await readFile(auditWormFile, 'utf8');
+  check(
+    'external WORM audit file received shipped records',
+    wormContent.trim().split('\n').length >= 10,
+  );
+
+  const rateBuckets = await RateLimitBucket.countDocuments({});
+  check('shared Mongo rate limit buckets persisted', rateBuckets > 0);
 
   const auditRows = await AuditLog.find({}).sort({ createdAt: 1 }).lean();
   const patientAudit = auditRows.filter(
@@ -468,7 +699,7 @@ try {
   );
   const otpAudit = auditRows.filter((row) => row.action === 'otp_request');
   const webhookAudit = auditRows.filter((row) => row.resourceType === 'webhook');
-  check('audit row written for the patient create', patientAudit.length === 1);
+  check('audit rows written for patient create + update', patientAudit.length === 2);
   check('audit row written for the reading create', observationAudit.length === 1);
   check('audit row written for email OTP request', otpAudit.length === 1);
   check('audit rows written for webhook ingests', webhookAudit.length === 3);
@@ -495,6 +726,7 @@ try {
   const storedPatient = await Patient.findById(patientId).lean();
   check('patient is stored in the demo tenant', storedPatient?.mrn === 'MRN-2001');
 
+  // 9. Cross-tenant isolation & BAA enforcement
   const otherTenant = await Tenant.create({
     name: 'Other Clinic',
     slug: 'other-clinic',
@@ -523,10 +755,45 @@ try {
   );
   check('cross-tenant read returns 404', crossTenant.status === 404);
 
+  // Tenant without baaSignedAt is blocked
+  const noBaaTenant = await Tenant.create({
+    name: 'No BAA Clinic',
+    slug: 'no-baa-clinic',
+    status: 'active',
+  });
+  await User.create({
+    tenantId: noBaaTenant._id,
+    email: 'admin@no-baa.test',
+    displayName: 'No BAA Admin',
+    roles: ['org_admin'],
+    scopes: ['patient/Patient.rs'],
+    passwordHash: await hashPassword(DEMO_PASSWORD),
+    mfaEnabled: true,
+    mfaSecret: DEMO_MFA_SECRET,
+    status: 'active',
+  });
+
+  const noBaaLogin = await loginAs('no-baa-clinic', 'admin@no-baa.test');
+  check(
+    'login blocked with 403 BAA_REQUIRED when BAA is unsigned',
+    noBaaLogin.status === 403 && noBaaLogin.body?.error?.code === 'BAA_REQUIRED',
+  );
+
+  const noBaaWebhook = await postWebhook('device', {
+    eventId: 'no-baa-evt-1',
+    tenantSlug: 'no-baa-clinic',
+    sentAt: nowIso,
+    payload: { deviceId: 'scale-01', readings: [] },
+  });
+  check(
+    'webhook blocked with 403 BAA_REQUIRED when BAA is unsigned',
+    noBaaWebhook.status === 403 && noBaaWebhook.body?.error?.code === 'BAA_REQUIRED',
+  );
+
   console.log('\n=== audit rows in database ===');
   for (const row of auditRows) {
     console.log(
-      `  ${row.action.padEnd(12)} ${row.resourceType.padEnd(12)} fields=[${row.changedFields.join(',')}]`,
+      `  ${row.action.padEnd(14)} ${row.resourceType.padEnd(12)} fields=[${row.changedFields.join(',')}]`,
     );
   }
 } finally {
@@ -534,6 +801,7 @@ try {
   await disconnectDatabase();
   await mongod.stop();
   await smtp.close();
+  await rm(tempDir, { recursive: true, force: true });
 }
 
 if (failures.length > 0) {

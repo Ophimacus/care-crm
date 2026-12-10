@@ -5,6 +5,8 @@ import type { Observation, Patient } from '../types';
 interface Props {
   token: string;
   patient: Patient | null;
+  canCreate: boolean;
+  onSuccess: (message: string) => void;
   onError: (message: string | null) => void;
 }
 
@@ -33,7 +35,7 @@ const describe = (observation: Observation): string => {
   }
 };
 
-export function VitalsPanel({ token, patient, onError }: Props) {
+export function VitalsPanel({ token, patient, canCreate, onSuccess, onError }: Props) {
   const [observations, setObservations] = useState<Observation[]>([]);
   const [type, setType] = useState('blood_pressure');
   const [measuredAt, setMeasuredAt] = useState(localNow);
@@ -101,6 +103,7 @@ export function VitalsPanel({ token, patient, onError }: Props) {
         spo2: '',
         glucoseMgDl: '',
       });
+      onSuccess(`Reading saved for ${patient.lastName}, ${patient.firstName}.`);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not save the reading');
     } finally {
@@ -129,94 +132,96 @@ export function VitalsPanel({ token, patient, onError }: Props) {
         <span className="count">Readings · {observations.length}</span>
       </div>
 
-      <form className="stack" onSubmit={submit}>
-        <div className="row-inputs">
-          <select
-            aria-label="Reading type"
-            value={type}
-            onChange={(event) => setType(event.target.value)}
-          >
-            {TYPES.map((option) => (
-              <option key={option} value={option}>
-                {option.replace(/_/g, ' ')}
-              </option>
-            ))}
-          </select>
-          <input
-            type="datetime-local"
-            aria-label="Measured at"
-            value={measuredAt}
-            onChange={(event) => setMeasuredAt(event.target.value)}
-            required
-          />
-        </div>
+      {canCreate ? (
+        <form className="stack" onSubmit={submit}>
+          <div className="row-inputs">
+            <select
+              aria-label="Reading type"
+              value={type}
+              onChange={(event) => setType(event.target.value)}
+            >
+              {TYPES.map((option) => (
+                <option key={option} value={option}>
+                  {option.replace(/_/g, ' ')}
+                </option>
+              ))}
+            </select>
+            <input
+              type="datetime-local"
+              aria-label="Measured at"
+              value={measuredAt}
+              onChange={(event) => setMeasuredAt(event.target.value)}
+              required
+            />
+          </div>
 
-        <div className="row-inputs">
-          {type === 'blood_pressure' ? (
-            <>
+          <div className="row-inputs">
+            {type === 'blood_pressure' ? (
+              <>
+                <input
+                  placeholder="Systolic"
+                  aria-label="Systolic"
+                  inputMode="numeric"
+                  value={values.systolic}
+                  onChange={(event) => setValues({ ...values, systolic: event.target.value })}
+                  required
+                />
+                <input
+                  placeholder="Diastolic"
+                  aria-label="Diastolic"
+                  inputMode="numeric"
+                  value={values.diastolic}
+                  onChange={(event) => setValues({ ...values, diastolic: event.target.value })}
+                  required
+                />
+              </>
+            ) : null}
+            {type === 'heart_rate' ? (
               <input
-                placeholder="Systolic"
-                aria-label="Systolic"
+                placeholder="Heart rate"
+                aria-label="Heart rate"
                 inputMode="numeric"
-                value={values.systolic}
-                onChange={(event) => setValues({ ...values, systolic: event.target.value })}
+                value={values.heartRate}
+                onChange={(event) => setValues({ ...values, heartRate: event.target.value })}
                 required
               />
+            ) : null}
+            {type === 'weight' ? (
               <input
-                placeholder="Diastolic"
-                aria-label="Diastolic"
-                inputMode="numeric"
-                value={values.diastolic}
-                onChange={(event) => setValues({ ...values, diastolic: event.target.value })}
+                placeholder="Weight (kg)"
+                aria-label="Weight in kilograms"
+                inputMode="decimal"
+                value={values.weightKg}
+                onChange={(event) => setValues({ ...values, weightKg: event.target.value })}
                 required
               />
-            </>
-          ) : null}
-          {type === 'heart_rate' ? (
-            <input
-              placeholder="Heart rate"
-              aria-label="Heart rate"
-              inputMode="numeric"
-              value={values.heartRate}
-              onChange={(event) => setValues({ ...values, heartRate: event.target.value })}
-              required
-            />
-          ) : null}
-          {type === 'weight' ? (
-            <input
-              placeholder="Weight (kg)"
-              aria-label="Weight in kilograms"
-              inputMode="decimal"
-              value={values.weightKg}
-              onChange={(event) => setValues({ ...values, weightKg: event.target.value })}
-              required
-            />
-          ) : null}
-          {type === 'spo2' ? (
-            <input
-              placeholder="SpO2 (%)"
-              aria-label="Oxygen saturation in percent"
-              inputMode="numeric"
-              value={values.spo2}
-              onChange={(event) => setValues({ ...values, spo2: event.target.value })}
-              required
-            />
-          ) : null}
-          {type === 'glucose' ? (
-            <input
-              placeholder="Glucose (mg/dL)"
-              aria-label="Glucose in milligrams per deciliter"
-              inputMode="numeric"
-              value={values.glucoseMgDl}
-              onChange={(event) => setValues({ ...values, glucoseMgDl: event.target.value })}
-              required
-            />
-          ) : null}
-          <button type="submit" disabled={busy}>
-            {busy ? 'Saving…' : 'Add reading'}
-          </button>
-        </div>
-      </form>
+            ) : null}
+            {type === 'spo2' ? (
+              <input
+                placeholder="SpO2 (%)"
+                aria-label="Oxygen saturation in percent"
+                inputMode="numeric"
+                value={values.spo2}
+                onChange={(event) => setValues({ ...values, spo2: event.target.value })}
+                required
+              />
+            ) : null}
+            {type === 'glucose' ? (
+              <input
+                placeholder="Glucose (mg/dL)"
+                aria-label="Glucose in milligrams per deciliter"
+                inputMode="numeric"
+                value={values.glucoseMgDl}
+                onChange={(event) => setValues({ ...values, glucoseMgDl: event.target.value })}
+                required
+              />
+            ) : null}
+            <button type="submit" disabled={busy}>
+              {busy ? 'Saving…' : 'Add reading'}
+            </button>
+          </div>
+        </form>
+      ) : null}
 
       <ul className="list">
         {observations.map((observation) => (
@@ -230,7 +235,7 @@ export function VitalsPanel({ token, patient, onError }: Props) {
         {observations.length === 0 ? (
           <li className="empty">
             <strong>No readings yet</strong>
-            Add the first reading above.
+            {canCreate ? 'Add the first reading above.' : 'No vitals recorded for this patient.'}
           </li>
         ) : null}
       </ul>

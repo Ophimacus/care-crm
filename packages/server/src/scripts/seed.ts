@@ -1,7 +1,9 @@
+import { isProduction } from '../config/env.js';
 import { connectDatabase, disconnectDatabase } from '../db/connect.js';
 import { hashPassword } from '../lib/password.js';
 import { logger } from '../lib/logger.js';
 import { currentTotp } from '../lib/totp.js';
+import { OAuthClient } from '../models/oauthClient.js';
 import { Observation } from '../models/observation.js';
 import { Patient } from '../models/patient.js';
 import { Task } from '../models/task.js';
@@ -118,6 +120,10 @@ const PATIENTS = [
 ];
 
 async function main(): Promise<void> {
+  if (isProduction) {
+    throw new Error('Refusing to run demo seed script in production (NODE_ENV=production).');
+  }
+
   await connectDatabase();
 
   const passwordHash = await hashPassword(DEMO_PASSWORD);
@@ -300,6 +306,23 @@ async function main(): Promise<void> {
       },
     ]);
   }
+
+  await OAuthClient.findOneAndUpdate(
+    { clientId: 'smart-ehr-demo' },
+    {
+      $set: {
+        name: 'Care CRM SMART Demo App',
+        redirectUris: [
+          'http://127.0.0.1:5173/oauth/callback',
+          'http://localhost:5173/oauth/callback',
+        ],
+        allowedScopes: ['openid', 'profile', 'fhirUser', 'launch/patient', ...ALL_SCOPES],
+        confidential: false,
+        status: 'active',
+      },
+    },
+    { upsert: true, new: true },
+  );
 
   logger.info(
     {

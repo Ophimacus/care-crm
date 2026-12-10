@@ -1,19 +1,22 @@
 import { createApp } from './app.js';
-import { env } from './config/env.js';
+import { env, resolvedHost } from './config/env.js';
 import { connectDatabase, disconnectDatabase } from './db/connect.js';
 import { logger } from './lib/logger.js';
-
-const HOST = '127.0.0.1';
 
 async function main(): Promise<void> {
   await connectDatabase();
 
   const app = createApp();
-  const server = app.listen(env.PORT, HOST, () => {
+  const server = app.listen(env.PORT, resolvedHost, () => {
     const address = server.address();
     const port = typeof address === 'object' && address !== null ? address.port : env.PORT;
-    logger.info({ port, host: HOST, env: env.NODE_ENV }, 'care-crm server listening');
+    logger.info(
+      { port, host: resolvedHost, env: env.NODE_ENV, jwtAlg: env.JWT_ALGORITHM },
+      'care-crm server listening',
+    );
   });
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 35_000;
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'shutting down');

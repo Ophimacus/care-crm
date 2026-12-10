@@ -9,9 +9,11 @@ import {
   type WebhookEnvelope,
 } from '../contracts/webhook.js';
 import { adapters } from '../integrations/index.js';
+import { assertBaaSigned } from '../lib/baa.js';
 import { AppError, isDuplicateKeyError } from '../lib/errors.js';
 import { verifySignature } from '../lib/hmac.js';
 import { logger } from '../lib/logger.js';
+import { rateLimitMiddleware, webhookLimiter } from '../lib/rateLimit.js';
 import { validate, validatedBody, validatedParams } from '../middleware/validate.js';
 import { Tenant, type TenantDoc } from '../models/tenant.js';
 import { WebhookEvent } from '../models/webhookEvent.js';
@@ -35,6 +37,10 @@ const verifyWebhookSignature: RequestHandler = (req, _res, next) => {
 
 integrationsRouter.post(
   '/:source/observations',
+  rateLimitMiddleware(
+    webhookLimiter,
+    (req) => `${req.ip ?? 'unknown'}:${req.params.source ?? 'unknown'}`,
+  ),
   verifyWebhookSignature,
   validate({ params: IntegrationSourceParamSchema, body: WebhookEnvelopeSchema }),
   async (req, res) => {
@@ -48,6 +54,7 @@ integrationsRouter.post(
     if (!tenant) {
       throw new AppError(401, 'SIGNATURE_INVALID', 'Unknown tenant.');
     }
+    assertBaaSigned(tenant);
 
     const payloadHash = createHash('sha256')
       .update(req.rawBody ?? Buffer.alloc(0))

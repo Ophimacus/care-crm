@@ -1,9 +1,13 @@
-import jwt, { type SignOptions } from 'jsonwebtoken';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { type SignOptions } from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import type { LoginInput, Role, Scope } from '../contracts/auth.js';
+import { assertBaaSigned } from '../lib/baa.js';
 import { AppError, unauthenticated } from '../lib/errors.js';
+import { signJwt } from '../lib/jwtKeys.js';
 import { verifyPassword } from '../lib/password.js';
 import { verifyTotp } from '../lib/totp.js';
+import { RefreshToken } from '../models/refreshToken.js';
 import { Tenant, type TenantDoc } from '../models/tenant.js';
 import { User, type UserDoc } from '../models/user.js';
 import { recordAudit } from './auditService.js';
@@ -22,10 +26,58 @@ export interface SessionUserDto {
 
 export interface LoginResult {
   token: string;
+  refreshToken: string;
   tokenType: 'Bearer';
   expiresIn: string;
   user: SessionUserDto;
 }
+
+const REFRESH_PEPPER = env.OTP_PEPPER ?? env.JWT_SECRET;
+
+const hashRefreshToken = (raw: string): string =>
+  createHmac('sha256', REFRESH_PEPPER).update(raw).digest('hex');
+
+const mintRefreshSecret = (): string => randomBytes(32).toString('base64url');
+
+const refreshExpiryDate = (): Date =>
+  new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
+
+export async function createRefreshTokenRecord(params: {
+  tenantId: string;
+  userId: string;
+  amr: string[];
+}): Promise<string> {
+  const refreshToken = mintRefreshSecret();
+  await RefreshToken.create({
+    tenantId: params.tenantId,
+    userId: params.userId,
+    familyId: randomUUID(),
+    tokenHash: hashRefreshToken(refreshToken),
+    amr: params.amr,
+    expiresAt: refreshExpiryDate(),
+  });
+  return refreshToken;
+}
+
+export const signAccessToken = (params: {
+  userId: string;
+  tenantId: string;
+  roles: string[];
+  scopes: string[];
+  amr: string[];
+}): string =>
+  signJwt(
+    {
+      tid: params.tenantId,
+      roles: params.roles,
+      scopes: params.scopes,
+      amr: params.amr,
+    },
+    {
+      subject: params.userId,
+      expiresIn: env.ACCESS_TOKEN_TTL as SignOptions['expiresIn'],
+    },
+  );
 
 const toSessionUser = (tenant: TenantDoc, user: UserDoc): SessionUserDto => ({
   id: String(user._id),
@@ -38,19 +90,16 @@ const toSessionUser = (tenant: TenantDoc, user: UserDoc): SessionUserDto => ({
   mfaEnabled: Boolean(user.mfaEnabled),
 });
 
-/**
- * OAuth 2.0 style resource-owner login. The token carries the tenant, roles,
- * scopes and the authentication methods used, so no route has to trust the body.
- */
-export async function login(
+export async function verifyUserCredentials(
   input: LoginInput,
   context: { ip?: string; requestId?: string },
-): Promise<LoginResult> {
+): Promise<{ tenant: TenantDoc; user: UserDoc; amr: string[] }> {
   const tenant = await Tenant.findOne({
     slug: input.tenantSlug,
     status: 'active',
   }).lean<TenantDoc>();
   if (!tenant) throw unauthenticated('Invalid credentials.');
+  assertBaaSigned(tenant);
 
   const user = await User.findOne({
     tenantId: tenant._id,
@@ -105,23 +154,31 @@ export async function login(
   }
 
   const amr = user.mfaEnabled ? ['pwd', 'otp'] : ['pwd'];
+  return { tenant, user, amr };
+}
 
-  const token = jwt.sign(
-    {
-      tid: String(tenant._id),
-      roles: user.roles,
-      scopes: user.scopes,
-      amr,
-    },
-    env.JWT_SECRET,
-    {
-      subject: String(user._id),
-      issuer: env.JWT_ISSUER,
-      audience: env.JWT_AUDIENCE,
-      expiresIn: env.ACCESS_TOKEN_TTL as SignOptions['expiresIn'],
-      algorithm: 'HS256',
-    },
-  );
+/**
+ * OAuth 2.0 style resource-owner login. The token carries the tenant, roles,
+ * scopes and the authentication methods used, so no route has to trust the body.
+ */
+export async function login(
+  input: LoginInput,
+  context: { ip?: string; requestId?: string },
+): Promise<LoginResult> {
+  const { tenant, user, amr } = await verifyUserCredentials(input, context);
+  const token = signAccessToken({
+    userId: String(user._id),
+    tenantId: String(tenant._id),
+    roles: user.roles,
+    scopes: user.scopes,
+    amr,
+  });
+
+  const refreshToken = await createRefreshTokenRecord({
+    tenantId: String(tenant._id),
+    userId: String(user._id),
+    amr,
+  });
 
   await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
   await recordAudit({
@@ -136,10 +193,131 @@ export async function login(
 
   return {
     token,
+    refreshToken,
     tokenType: 'Bearer',
     expiresIn: env.ACCESS_TOKEN_TTL,
     user: toSessionUser(tenant, user),
   };
+}
+
+/**
+ * Rotates a refresh token and mints a fresh short-lived access token.
+ * Reusing an already-rotated token revokes the entire token family.
+ */
+export async function refreshSession(
+  rawRefreshToken: string,
+  context: { ip?: string; requestId?: string },
+): Promise<LoginResult> {
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  const existing = await RefreshToken.findOne({ tokenHash }).lean();
+  if (!existing) throw unauthenticated('Refresh token is invalid or expired.');
+
+  if (existing.revokedAt) {
+    // Reuse detected: invalidate the entire family so stolen tokens cannot continue.
+    await RefreshToken.updateMany(
+      { familyId: existing.familyId, revokedAt: null },
+      { $set: { revokedAt: new Date() } },
+    );
+    await recordAudit({
+      tenantId: String(existing.tenantId),
+      actorId: String(existing.userId),
+      action: 'login_failed',
+      resourceType: 'session',
+      changedFields: ['refreshTokenReuse'],
+      outcome: 'failure',
+      ip: context.ip,
+      requestId: context.requestId,
+    });
+    throw unauthenticated('Session is no longer valid.');
+  }
+
+  if (existing.expiresAt.getTime() <= Date.now()) {
+    throw unauthenticated('Refresh token is invalid or expired.');
+  }
+
+  const [tenant, user] = await Promise.all([
+    Tenant.findOne({ _id: existing.tenantId, status: 'active' }).lean<TenantDoc>(),
+    User.findOne({
+      _id: existing.userId,
+      tenantId: existing.tenantId,
+      status: 'active',
+    }).lean<UserDoc>(),
+  ]);
+  if (!tenant || !user) throw unauthenticated('Session is no longer valid.');
+  assertBaaSigned(tenant);
+
+  const nextRefresh = mintRefreshSecret();
+  const nextHash = hashRefreshToken(nextRefresh);
+
+  const burned = await RefreshToken.findOneAndUpdate(
+    { _id: existing._id, revokedAt: null },
+    { $set: { revokedAt: new Date(), replacedByHash: nextHash } },
+  );
+  if (!burned) {
+    throw unauthenticated('Refresh token is invalid or expired.');
+  }
+
+  const amr = existing.amr.length > 0 ? existing.amr : ['pwd'];
+  await RefreshToken.create({
+    tenantId: tenant._id,
+    userId: user._id,
+    familyId: existing.familyId,
+    tokenHash: nextHash,
+    amr,
+    expiresAt: refreshExpiryDate(),
+  });
+
+  const token = signAccessToken({
+    userId: String(user._id),
+    tenantId: String(tenant._id),
+    roles: user.roles,
+    scopes: user.scopes,
+    amr,
+  });
+
+  await recordAudit({
+    tenantId: String(tenant._id),
+    actorId: String(user._id),
+    actorRoles: user.roles,
+    action: 'token_refresh',
+    resourceType: 'session',
+    ip: context.ip,
+    requestId: context.requestId,
+  });
+
+  return {
+    token,
+    refreshToken: nextRefresh,
+    tokenType: 'Bearer',
+    expiresIn: env.ACCESS_TOKEN_TTL,
+    user: toSessionUser(tenant, user),
+  };
+}
+
+export async function revokeRefreshToken(
+  rawRefreshToken: string,
+  context: { ip?: string; requestId?: string },
+): Promise<void> {
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  const existing = await RefreshToken.findOneAndUpdate(
+    { tokenHash, revokedAt: null },
+    { $set: { revokedAt: new Date() } },
+  ).lean();
+  if (!existing) return;
+
+  await RefreshToken.updateMany(
+    { familyId: existing.familyId, revokedAt: null },
+    { $set: { revokedAt: new Date() } },
+  );
+
+  await recordAudit({
+    tenantId: String(existing.tenantId),
+    actorId: String(existing.userId),
+    action: 'logout',
+    resourceType: 'session',
+    ip: context.ip,
+    requestId: context.requestId,
+  });
 }
 
 export async function getSessionUser(tenantId: string, userId: string): Promise<SessionUserDto> {
@@ -148,5 +326,6 @@ export async function getSessionUser(tenantId: string, userId: string): Promise<
     User.findOne({ _id: userId, tenantId }).lean<UserDoc>(),
   ]);
   if (!tenant || !user) throw unauthenticated('Session is no longer valid.');
+  assertBaaSigned(tenant);
   return toSessionUser(tenant, user);
 }

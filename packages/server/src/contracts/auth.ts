@@ -15,6 +15,10 @@ export type Role = z.infer<typeof RoleSchema>;
  * it does not own.
  */
 export const ScopeSchema = z.enum([
+  'openid',
+  'profile',
+  'fhirUser',
+  'launch/patient',
   'patient/Patient.rs',
   'patient/Patient.c',
   'patient/Patient.u',
@@ -52,6 +56,13 @@ export const EmailOtpRequestSchema = z
   })
   .strict();
 export type EmailOtpRequestInput = z.infer<typeof EmailOtpRequestSchema>;
+
+export const RefreshTokenRequestSchema = z
+  .object({
+    refreshToken: z.string().trim().min(20).max(512),
+  })
+  .strict();
+export type RefreshTokenRequestInput = z.infer<typeof RefreshTokenRequestSchema>;
 
 export const TokenPayloadSchema = z.object({
   sub: z.string().min(1),

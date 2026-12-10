@@ -18,29 +18,82 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   token?: string;
   body?: unknown;
+  skipRefresh?: boolean;
 }
 
 type UnauthorizedHandler = () => void;
+type SessionProvider = () => Session | null;
+type SessionRefreshedHandler = (session: Session) => void;
 
 let unauthorizedHandler: UnauthorizedHandler | null = null;
+let sessionProvider: SessionProvider | null = null;
+let sessionRefreshedHandler: SessionRefreshedHandler | null = null;
+let refreshInFlight: Promise<Session | null> | null = null;
 
 /**
- * The app registers one handler. The API calls it when a request that carried a
- * token is rejected with 401, so an expired session returns the user to login.
+ * Registers the handlers used when a token expires. If a refresh token is
+ * present, the client rotates it once before retrying; otherwise it returns
+ * the user to login.
  */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (options.token) headers.authorization = `Bearer ${options.token}`;
+export function setSessionHandlers(
+  provider: SessionProvider | null,
+  onRefreshed: SessionRefreshedHandler | null,
+): void {
+  sessionProvider = provider;
+  sessionRefreshedHandler = onRefreshed;
+}
 
-  const response = await fetch(`${BASE}${path}`, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+async function tryRefreshSession(): Promise<Session | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  const current = sessionProvider?.();
+  if (!current?.refreshToken) return null;
+
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ refreshToken: current.refreshToken }),
+      });
+      if (!response.ok) return null;
+      const next = (await response.json()) as Session;
+      sessionRefreshedHandler?.(next);
+      return next;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const send = async (token?: string) => {
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (token) headers.authorization = `Bearer ${token}`;
+
+    return fetch(`${BASE}${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  };
+
+  let response = await send(options.token);
+
+  if (response.status === 401 && options.token && !options.skipRefresh) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed?.token) {
+      response = await send(refreshed.token);
+    }
+  }
 
   if (response.status === 204) return undefined as T;
 
@@ -73,6 +126,19 @@ export interface CreatePatientPayload {
   dateOfBirth: string;
   program: string;
   phone?: string;
+  email?: string;
+}
+
+export interface UpdatePatientPayload {
+  program?: string;
+  status?: string;
+  phone?: string;
+  email?: string;
+  consent?: {
+    ccmConsentAt?: string;
+    rpmConsentAt?: string;
+    bhiConsentAt?: string;
+  };
 }
 
 export interface CreateObservationPayload {
@@ -86,14 +152,36 @@ export interface CreateObservationPayload {
   glucoseMgDl?: number;
 }
 
+export interface CreateTaskPayload {
+  patientId: string;
+  type: string;
+  title: string;
+  description?: string;
+  priority?: string;
+  dueAt?: string;
+}
+
+export interface CreateTimeEntryPayload {
+  patientId: string;
+  program: string;
+  serviceDate: string;
+  minutes: number;
+  activity: string;
+  note?: string;
+}
+
 export const api = {
   login: (payload: LoginPayload) =>
-    request<Session>('/auth/login', { method: 'POST', body: payload }),
+    request<Session>('/auth/login', { method: 'POST', body: payload, skipRefresh: true }),
+
+  logout: (refreshToken: string) =>
+    request<void>('/auth/logout', { method: 'POST', body: { refreshToken }, skipRefresh: true }),
 
   requestEmailOtp: (payload: { tenantSlug: string; email: string }) =>
     request<{ data: { sent: boolean } }>('/auth/email-otp/request', {
       method: 'POST',
       body: payload,
+      skipRefresh: true,
     }),
 
   listPatients: (token: string, search?: string) =>
@@ -102,8 +190,21 @@ export const api = {
       { token },
     ),
 
+  getPatient: (token: string, patientId: string) =>
+    request<{ data: Patient }>(`/patients/${patientId}`, { token }),
+
   createPatient: (token: string, payload: CreatePatientPayload) =>
     request<{ data: Patient }>('/patients', { method: 'POST', token, body: payload }),
+
+  updatePatient: (token: string, patientId: string, payload: UpdatePatientPayload) =>
+    request<{ data: Patient }>(`/patients/${patientId}`, {
+      method: 'PATCH',
+      token,
+      body: payload,
+    }),
+
+  archivePatient: (token: string, patientId: string) =>
+    request<void>(`/patients/${patientId}`, { method: 'DELETE', token }),
 
   listObservations: (token: string, patientId: string) =>
     request<Page<Observation>>(`/patients/${patientId}/observations?limit=50`, { token }),
@@ -120,6 +221,9 @@ export const api = {
       `/time-entries?limit=50${status ? `&status=${encodeURIComponent(status)}` : ''}`,
       { token },
     ),
+
+  createTimeEntry: (token: string, payload: CreateTimeEntryPayload) =>
+    request<{ data: TimeEntry }>('/time-entries', { method: 'POST', token, body: payload }),
 
   reviewTimeEntry: (
     token: string,
@@ -139,6 +243,9 @@ export const api = {
     ),
 
   listTasks: (token: string) => request<Page<Task>>('/tasks?limit=50', { token }),
+
+  createTask: (token: string, payload: CreateTaskPayload) =>
+    request<{ data: Task }>('/tasks', { method: 'POST', token, body: payload }),
 
   updateTask: (token: string, taskId: string, payload: { status?: string; note?: string }) =>
     request<{ data: Task }>(`/tasks/${taskId}`, { method: 'PATCH', token, body: payload }),

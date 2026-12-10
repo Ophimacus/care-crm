@@ -25,6 +25,7 @@ export interface SessionUser {
 
 export interface Session {
   token: string;
+  refreshToken?: string;
   tokenType: string;
   expiresIn: string;
   user: SessionUser;

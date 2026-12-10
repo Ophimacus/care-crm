@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { isBaaSigned } from '../lib/baa.js';
 import { AppError } from '../lib/errors.js';
 import { sendMail } from '../lib/mailer.js';
 import { generateOtp, hashOtp, otpMatches } from '../lib/otp.js';
@@ -23,7 +24,7 @@ export async function requestEmailOtp(
   context: { ip?: string; requestId?: string },
 ): Promise<void> {
   const tenant = await Tenant.findOne({ slug: input.tenantSlug, status: 'active' }).lean();
-  if (!tenant) return;
+  if (!tenant || !isBaaSigned(tenant)) return;
 
   const user = await User.findOne({
     tenantId: tenant._id,

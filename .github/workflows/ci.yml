@@ -41,6 +41,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Unit tests
+        run: npm test
+
       # Starts its own in-memory MongoDB, so no service container is needed.
       - name: End-to-end check
         run: npm run e2e

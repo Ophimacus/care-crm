@@ -79,7 +79,13 @@ All routes are under `/api/v1` and need `Authorization: Bearer <token>` unless n
 | --- | --- | --- |
 | POST | `/auth/login` (public) | — |
 | POST | `/auth/email-otp/request` (public) | — |
+| POST | `/auth/refresh` (public, rotates token) | — |
+| POST | `/auth/logout` (public, revokes family) | — |
 | GET | `/auth/me` | any |
+| GET / POST | `/oauth/authorize` (SMART PKCE S256) | — |
+| POST | `/oauth/token` (`authorization_code`, `refresh_token`) | — |
+| GET | `/oauth/userinfo` | any |
+| GET | `/.well-known/jwks.json`, `/.well-known/smart-configuration` | — |
 | GET | `/patients` | any with `patient/Patient.rs` |
 | POST | `/patients` | org_admin, care_coordinator |
 | GET | `/patients/:id` | any with `patient/Patient.rs` |
@@ -93,7 +99,7 @@ All routes are under `/api/v1` and need `Authorization: Bearer <token>` unless n
 | GET | `/time-entries` | any with `user/TimeEntry.rs` |
 | POST | `/time-entries` | org_admin, care_coordinator, clinician |
 | POST | `/time-entries/:id/review` | org_admin, billing |
-| GET | `/audit-logs` | org_admin, auditor |
+| GET | `/audit-logs`, `/audit-logs/export`, `/audit-logs/verify` | org_admin, auditor |
 | POST | `/integrations/:source/observations` (HMAC, not JWT) | — |
 | GET | `/healthz`, `/readyz` (public) | — |
 
@@ -170,8 +176,10 @@ npm run lint          # ESLint, both packages
 npm run format:check  # Prettier
 npm run typecheck     # tsc, both packages, no emit
 npm run build         # tsc (server) + vite build (web)
+npm test              # Node unit tests (contracts, adapters, security helpers)
 npm run ui:detect     # Impeccable design detector, no agent needed
 npm run e2e           # in-memory MongoDB, real seed, real API, database read-back
+npm run migrate:indexes # synchronize Mongoose indexes in production
 ```
 
 `npm run e2e` needs no external database. It starts an in-memory MongoDB, runs `dist/scripts/seed.js`,
@@ -182,12 +190,12 @@ non-zero on any failure.
 `.github/workflows/ci.yml` runs lint, format check, typecheck, build and e2e on every push to `main`
 and on every pull request.
 
-## Production notes
+## Production & deployment
 
-- Move `JWT_SECRET` to RS256 with a JWKS endpoint before EHR launch (SMART on FHIR).
-- Replace the in-process login limiter with a shared store.
-- Run MongoDB as a replica set and enable encryption at rest.
-- Ship `AuditLog` to write-once storage; keep the collection append-only.
-- Set `autoIndex` off (already done in production) and create indexes in a migration.
-- Add a BAA record per tenant (`Tenant.baaSignedAt`) before onboarding.
-- Send sign-in codes through a relay covered by a BAA. Consumer mail (Gmail, Outlook) has no BAA.
+- `Dockerfile`, `docker-compose.yml`, and `deploy/nginx.conf` build and serve both packages (`HOST=0.0.0.0`, `SERVE_WEB=true`).
+- RS256 + JWKS (`/.well-known/jwks.json`) and SMART on FHIR PKCE (`/.well-known/smart-configuration`) are built in. Set `JWT_PRIVATE_KEY` and `JWT_PUBLIC_KEY` in production.
+- `RATE_LIMIT_STORE` defaults to `mongo` in production (`RateLimitBucket` TTL collection).
+- `seed` refuses to run when `NODE_ENV=production`. Run `npm run migrate:indexes` before rollout (`autoIndex` is off in production).
+- `Tenant.baaSignedAt` is enforced at login, token refresh, OTP request, OAuth launch, and webhook ingest (`403 BAA_REQUIRED`).
+- `AuditLog` entries are SHA-256 hash-chained per tenant, verifiable via `GET /api/v1/audit-logs/verify`, exportable as NDJSON via `/audit-logs/export`, and optionally shipped to `AUDIT_SINK_URL` or `AUDIT_SINK_FILE`.
+- Run MongoDB as a replica set, enable encryption at rest, and send sign-in codes through a relay covered by a BAA. Consumer mail (Gmail, Outlook) has no BAA.
