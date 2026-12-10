@@ -35,6 +35,34 @@ const verifyWebhookSignature: RequestHandler = (req, _res, next) => {
   next();
 };
 
+const recordFailedWebhook = async (
+  tenantId: TenantDoc['_id'],
+  source: IntegrationSource,
+  eventId: string,
+  payloadHash: string,
+  error: unknown,
+): Promise<void> => {
+  const message = error instanceof Error ? error.message.slice(0, 500) : 'Unknown ingest error';
+  await WebhookEvent.findOneAndUpdate(
+    { tenantId, source, eventId, status: 'failed' },
+    { $set: { payloadHash, error: message } },
+  ).then(async (updated) => {
+    if (updated) return;
+    try {
+      await WebhookEvent.create({
+        tenantId,
+        source,
+        eventId,
+        payloadHash,
+        status: 'failed',
+        error: message,
+      });
+    } catch (createErr) {
+      if (!isDuplicateKeyError(createErr)) throw createErr;
+    }
+  });
+};
+
 integrationsRouter.post(
   '/:source/observations',
   rateLimitMiddleware(
@@ -56,32 +84,32 @@ integrationsRouter.post(
     }
     assertBaaSigned(tenant);
 
+    const existing = await WebhookEvent.findOne({
+      tenantId: tenant._id,
+      source,
+      eventId: envelope.eventId,
+    })
+      .select('status')
+      .lean<{ status?: string }>();
+    if (existing?.status === 'processed') {
+      res.status(200).json({ status: 'duplicate', eventId: envelope.eventId });
+      return;
+    }
+
     const payloadHash = createHash('sha256')
       .update(req.rawBody ?? Buffer.alloc(0))
       .digest('hex');
 
-    try {
-      await WebhookEvent.create({
-        tenantId: tenant._id,
-        source,
-        eventId: envelope.eventId,
-        payloadHash,
-        status: 'processed',
-      });
-    } catch (error) {
-      if (isDuplicateKeyError(error)) {
-        res.status(200).json({ status: 'duplicate', eventId: envelope.eventId });
-        return;
-      }
-      throw error;
-    }
-
+    // Parse and validate before marking processed so a failed 400 delivery can
+    // be corrected and retried with the same eventId.
+    let accepted: CanonicalObservation[];
+    let rejected: Array<{ index: number; issues: string[] }>;
     try {
       const adapter = adapters[source];
       const candidates = adapter.parse(envelope.payload);
 
-      const accepted: CanonicalObservation[] = [];
-      const rejected: Array<{ index: number; issues: string[] }> = [];
+      accepted = [];
+      rejected = [];
 
       candidates.forEach((candidate, index) => {
         const parsed = CanonicalObservationSchema.safeParse(candidate);
@@ -96,7 +124,37 @@ integrationsRouter.post(
           });
         }
       });
+    } catch (error) {
+      await recordFailedWebhook(tenant._id, source, envelope.eventId, payloadHash, error);
+      throw error;
+    }
 
+    // Claim idempotency atomically: promote an earlier failed attempt or insert fresh.
+    const promoted = await WebhookEvent.findOneAndUpdate(
+      { tenantId: tenant._id, source, eventId: envelope.eventId, status: 'failed' },
+      { $set: { status: 'processed', payloadHash, error: undefined } },
+      { new: true },
+    );
+
+    if (!promoted) {
+      try {
+        await WebhookEvent.create({
+          tenantId: tenant._id,
+          source,
+          eventId: envelope.eventId,
+          payloadHash,
+          status: 'processed',
+        });
+      } catch (error) {
+        if (isDuplicateKeyError(error)) {
+          res.status(200).json({ status: 'duplicate', eventId: envelope.eventId });
+          return;
+        }
+        throw error;
+      }
+    }
+
+    try {
       const result = await ingestObservations(tenant._id.toString(), source, accepted);
 
       await WebhookEvent.updateOne(
@@ -123,15 +181,7 @@ integrationsRouter.post(
         rejected,
       });
     } catch (error) {
-      await WebhookEvent.updateOne(
-        { tenantId: tenant._id, source, eventId: envelope.eventId },
-        {
-          $set: {
-            status: 'failed',
-            error: error instanceof Error ? error.message.slice(0, 500) : 'Unknown ingest error',
-          },
-        },
-      );
+      await recordFailedWebhook(tenant._id, source, envelope.eventId, payloadHash, error);
       logger.error({ err: error, source, eventId: envelope.eventId }, 'webhook ingest failed');
       throw error;
     }

@@ -47,7 +47,8 @@ const auditLogSchema = new Schema(
     outcome: { type: String, enum: ['success', 'failure'], default: 'success' },
     ip: { type: String, maxlength: 64 },
     requestId: { type: String, maxlength: 64 },
-    /** Tamper-evident hash chain per tenant (GENESIS -> prevHash -> entryHash). */
+    /** Monotonic per-tenant sequence number + SHA-256 hash chain. */
+    seq: { type: Number, min: 1 },
     prevHash: { type: String, maxlength: 128 },
     entryHash: { type: String, maxlength: 128 },
   },
@@ -55,7 +56,11 @@ const auditLogSchema = new Schema(
 );
 
 auditLogSchema.index({ tenantId: 1, createdAt: -1 });
-auditLogSchema.index({ tenantId: 1, _id: -1 });
+auditLogSchema.index({ tenantId: 1, seq: -1 });
+auditLogSchema.index(
+  { tenantId: 1, seq: 1 },
+  { unique: true, partialFilterExpression: { seq: { $type: 'number' } } },
+);
 auditLogSchema.index({ tenantId: 1, resourceType: 1, resourceId: 1, createdAt: -1 });
 
 export type AuditLogDoc = CreatedDoc<InferSchemaType<typeof auditLogSchema>>;

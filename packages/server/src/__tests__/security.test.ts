@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { assertBaaSigned, isBaaSigned } from '../lib/baa.js';
 import { signPayload, verifySignature } from '../lib/hmac.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
-import { currentTotp, verifyTotp } from '../lib/totp.js';
+import { currentTotp, verifyTotp, verifyTotpStep } from '../lib/totp.js';
 import { computeAuditHash } from '../services/auditService.js';
 
 describe('Security & compliance helpers', () => {
@@ -21,12 +21,14 @@ describe('Security & compliance helpers', () => {
     assert.equal(verifySignature('secret-1234567890', raw, '0'.repeat(64)), false);
   });
 
-  it('generates and verifies RFC 6238 TOTP codes', () => {
+  it('generates and verifies RFC 6238 TOTP codes with step tracking', () => {
     const secret = 'JBSWY3DPEHPK3PXP';
     const code = currentTotp(secret);
     assert.match(code, /^\d{6}$/);
     assert.equal(verifyTotp(secret, code), true);
+    assert.equal(typeof verifyTotpStep(secret, code), 'number');
     assert.equal(verifyTotp(secret, '000000'), false);
+    assert.equal(verifyTotpStep(secret, '000000'), null);
   });
 
   it('enforces Business Associate Agreement signing', () => {

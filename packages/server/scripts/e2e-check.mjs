@@ -218,8 +218,9 @@ try {
       typeof smartCfg.body?.token_endpoint === 'string',
   );
 
-  // 1. TOTP login, refresh rotation, reuse revocation, and logout
-  const login = await loginAs('demo-clinic', 'admin@demo-clinic.test');
+  // 1. TOTP login, replay rejection, refresh rotation, and reuse revocation
+  const adminTotp = currentTotp(DEMO_MFA_SECRET);
+  const login = await loginAs('demo-clinic', 'admin@demo-clinic.test', adminTotp);
   check(
     'login returns 200 with refreshToken',
     login.status === 200 && Boolean(login.body?.refreshToken),
@@ -227,6 +228,9 @@ try {
   const token = login.body?.token;
   const refresh1 = login.body?.refreshToken;
   if (!token || !refresh1) throw new Error('login did not return access + refresh token');
+
+  const totpReplay = await loginAs('demo-clinic', 'admin@demo-clinic.test', adminTotp);
+  check('TOTP replay with same code is rejected with 401', totpReplay.status === 401);
 
   const refreshed = await call('refresh session', '/api/v1/auth/refresh', {
     method: 'POST',
@@ -263,7 +267,7 @@ try {
   const list = await call('list patients', '/api/v1/patients', {
     headers: { authorization: `Bearer ${token}` },
   });
-  check('seeded patients are listed', list.status === 200 && list.body?.data?.length === 3);
+  check('seeded patients are listed', list.status === 200 && list.body?.data?.length === 5);
 
   const created = await call(
     'create patient',
@@ -299,17 +303,30 @@ try {
     patchedPatient.status === 200 && patchedPatient.body?.data?.phone === '+1 555 0177',
   );
 
+  // Clinician RBAC alignment check (TOTP login, update patient, post reading, post time entry)
+  const clinicianLogin = await loginAs('demo-clinic', 'clinician@demo-clinic.test');
+  check('clinician login returns 200', clinicianLogin.status === 200);
+  const clinicianToken = clinicianLogin.body?.token;
+  if (!clinicianToken) throw new Error('clinician login did not return a token');
+
+  const clinicianPatch = await call(
+    'clinician updates patient',
+    `/api/v1/patients/${patientId}`,
+    patch(clinicianToken, { status: 'enrolled' }),
+  );
+  check('clinician can update patient', clinicianPatch.status === 200);
+
   const reading = await call(
     'post reading 142/91',
     `/api/v1/patients/${patientId}/observations`,
-    post(token, {
+    post(clinicianToken, {
       type: 'blood_pressure',
       measuredAt: new Date().toISOString(),
       systolic: 142,
       diastolic: 91,
     }),
   );
-  check('post reading returns 201', reading.status === 201);
+  check('clinician post reading returns 201', reading.status === 201);
 
   const outOfBounds = await call(
     'post reading systolic 900',
@@ -349,6 +366,15 @@ try {
   );
   check('OAuth authorize GET validates client and PKCE', authCheck.status === 200);
 
+  // Request email OTP for admin to avoid TOTP replay check during OAuth authorize calls
+  const adminOtpReq1 = await call('request email otp admin #1', '/api/v1/auth/email-otp/request', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tenantSlug: 'demo-clinic', email: 'admin@demo-clinic.test' }),
+  });
+  check('admin email OTP #1 returns 202', adminOtpReq1.status === 202);
+  const adminOtp1 = (smtp.messages.at(-1) ?? '').match(/Your sign-in code is (\d{6})\./)?.[1];
+
   const authSubmit = await call('oauth authorize POST', '/api/v1/oauth/authorize', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -365,7 +391,7 @@ try {
       tenantSlug: 'demo-clinic',
       email: 'admin@demo-clinic.test',
       password: DEMO_PASSWORD,
-      mfaCode: currentTotp(DEMO_MFA_SECRET),
+      mfaCode: adminOtp1,
     }),
   });
   check(
@@ -387,7 +413,13 @@ try {
   });
   check('OAuth token rejects mismatched PKCE verifier with 401', badPkce.status === 401);
 
-  // Re-issue a fresh code for valid exchange (previous single-use code was consumed on mismatch attempt)
+  await call('request email otp admin #2', '/api/v1/auth/email-otp/request', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tenantSlug: 'demo-clinic', email: 'admin@demo-clinic.test' }),
+  });
+  const adminOtp2 = (smtp.messages.at(-1) ?? '').match(/Your sign-in code is (\d{6})\./)?.[1];
+
   const authSubmit2 = await call('oauth authorize POST #2', '/api/v1/oauth/authorize', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -404,7 +436,7 @@ try {
       tenantSlug: 'demo-clinic',
       email: 'admin@demo-clinic.test',
       password: DEMO_PASSWORD,
-      mfaCode: currentTotp(DEMO_MFA_SECRET),
+      mfaCode: adminOtp2,
     }),
   });
   const authCode2 = authSubmit2.body?.data?.code;
@@ -438,6 +470,7 @@ try {
   );
 
   // 4. Email OTP end-to-end flow (request -> capture SMTP -> login -> reuse rejected)
+  const msgCountBeforeCoord = smtp.messages.length;
   const otpReq = await call('request email otp', '/api/v1/auth/email-otp/request', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -470,7 +503,7 @@ try {
   });
   check(
     'unknown user OTP request still returns 202 and sends no mail',
-    unknownOtp.status === 202 && smtp.messages.length === 1,
+    unknownOtp.status === 202 && smtp.messages.length === msgCountBeforeCoord + 1,
   );
 
   // 5. Task creation, valid transition + note, invalid transition 409
@@ -550,9 +583,9 @@ try {
   );
 
   const entryTwo = await call(
-    'create time entry 2',
+    'create time entry 2 (clinician)',
     '/api/v1/time-entries',
-    post(coordToken, {
+    post(clinicianToken, {
       patientId,
       program: 'CCM',
       serviceDate: '2026-12-06',
@@ -560,6 +593,7 @@ try {
       activity: 'outreach',
     }),
   );
+  check('clinician can create time entry', entryTwo.status === 201);
   const entryTwoId = entryTwo.body?.data?.id;
   const approveOk = await call(
     'approve time entry',
@@ -578,7 +612,7 @@ try {
   );
   check('re-reviewing decided time entry returns 409', reReview.status === 409);
 
-  // 7. Governed webhook ingest (invalid sig, FHIR, HL7, device, duplicate idempotency)
+  // 7. Governed webhook ingest (invalid sig, failed-retry recovery, FHIR, HL7, device, duplicate idempotency)
   const nowIso = new Date().toISOString();
   const badSig = await postWebhook(
     'device',
@@ -586,6 +620,36 @@ try {
     '0'.repeat(64),
   );
   check('webhook with invalid signature returns 401', badSig.status === 401);
+
+  const failedWebhook = await postWebhook('device', {
+    eventId: 'retry-evt-1',
+    tenantSlug: 'demo-clinic',
+    sentAt: nowIso,
+    payload: { invalid: true },
+  });
+  check('invalid webhook payload returns 400', failedWebhook.status === 400);
+
+  const retriedWebhook = await postWebhook('device', {
+    eventId: 'retry-evt-1',
+    tenantSlug: 'demo-clinic',
+    sentAt: nowIso,
+    payload: {
+      deviceId: 'ox-01',
+      readings: [
+        {
+          id: 'ox-r1',
+          patientId: 'MRN-2001',
+          type: 'spo2',
+          value: 99,
+          measuredAt: nowIso,
+        },
+      ],
+    },
+  });
+  check(
+    'retried webhook with corrected payload succeeds with 202',
+    retriedWebhook.status === 202 && retriedWebhook.body?.inserted === 1,
+  );
 
   const deviceBody = {
     eventId: 'dev-evt-1',
@@ -659,7 +723,27 @@ try {
     hl7Ingest.status === 202 && hl7Ingest.body?.inserted === 1,
   );
 
-  // 8. Audit hash chain verification, NDJSON export, WORM sink, and Mongo rate limit buckets
+  // 8. Concurrent audit writes + hash chain verification + NDJSON export + WORM sink
+  const concurrentPatients = await Promise.all(
+    Array.from({ length: 10 }, (_, idx) =>
+      call(
+        `concurrent create patient #${idx}`,
+        '/api/v1/patients',
+        post(token, {
+          mrn: `MRN-CONC-${idx}`,
+          firstName: 'Concurrent',
+          lastName: `Patient${idx}`,
+          dateOfBirth: '1975-05-05',
+          program: 'PCM',
+        }),
+      ),
+    ),
+  );
+  check(
+    'all 10 concurrent patient creates returned 201',
+    concurrentPatients.every((r) => r.status === 201),
+  );
+
   const audit = await call('list audit logs', '/api/v1/audit-logs?limit=50', {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -669,7 +753,7 @@ try {
     headers: { authorization: `Bearer ${token}` },
   });
   check(
-    'audit hash chain verifies intact',
+    'audit hash chain verifies intact after concurrent writes',
     auditVerify.status === 200 && auditVerify.body?.data?.valid === true,
   );
 
@@ -690,7 +774,7 @@ try {
   const rateBuckets = await RateLimitBucket.countDocuments({});
   check('shared Mongo rate limit buckets persisted', rateBuckets > 0);
 
-  const auditRows = await AuditLog.find({}).sort({ createdAt: 1 }).lean();
+  const auditRows = await AuditLog.find({}).sort({ seq: 1, createdAt: 1 }).lean();
   const patientAudit = auditRows.filter(
     (row) => row.resourceType === 'patient' && row.resourceId === patientId,
   );
@@ -699,10 +783,10 @@ try {
   );
   const otpAudit = auditRows.filter((row) => row.action === 'otp_request');
   const webhookAudit = auditRows.filter((row) => row.resourceType === 'webhook');
-  check('audit rows written for patient create + update', patientAudit.length === 2);
+  check('audit rows written for patient create + updates', patientAudit.length === 3);
   check('audit row written for the reading create', observationAudit.length === 1);
-  check('audit row written for email OTP request', otpAudit.length === 1);
-  check('audit rows written for webhook ingests', webhookAudit.length === 3);
+  check('audit rows written for email OTP requests', otpAudit.length === 3);
+  check('audit rows written for webhook ingests', webhookAudit.length === 4);
   check(
     'audit rows store field names, not values',
     [...patientAudit, ...observationAudit].every(
@@ -714,8 +798,8 @@ try {
     patientId: new Types.ObjectId(patientId),
   }).lean();
   check(
-    'database holds 4 readings (1 manual + 3 webhooks)',
-    storedObservation.length === 4,
+    'database holds 5 readings (1 manual + 4 webhooks)',
+    storedObservation.length === 5,
     `got ${storedObservation.length}`,
   );
   const manualObs = storedObservation.find((obs) => obs.source === 'manual');
@@ -793,7 +877,7 @@ try {
   console.log('\n=== audit rows in database ===');
   for (const row of auditRows) {
     console.log(
-      `  ${row.action.padEnd(14)} ${row.resourceType.padEnd(12)} fields=[${row.changedFields.join(',')}]`,
+      `  #${String(row.seq ?? '-').padStart(2, '0')} ${row.action.padEnd(14)} ${row.resourceType.padEnd(12)} fields=[${row.changedFields.join(',')}]`,
     );
   }
 } finally {

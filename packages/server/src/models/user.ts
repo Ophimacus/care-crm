@@ -19,6 +19,8 @@ const userSchema = new Schema(
     passwordHash: { type: String, required: true, select: false },
     /** Base32 TOTP secret. Never returned by any endpoint. */
     mfaSecret: { type: String, select: false },
+    /** Last consumed 30-second TOTP counter step, preventing same-window replay. */
+    lastTotpStep: { type: Number, select: false },
     mfaEnabled: { type: Boolean, default: false },
     status: { type: String, enum: ['active', 'disabled'], default: 'active' },
     lastLoginAt: { type: Date },

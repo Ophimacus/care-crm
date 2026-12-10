@@ -3,6 +3,7 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { Types } from 'mongoose';
 import { env } from '../config/env.js';
+import { isDuplicateKeyError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { AuditLog, type AuditLogDoc } from '../models/auditLog.js';
 
@@ -34,6 +35,21 @@ export interface AuditInput {
   outcome?: 'success' | 'failure';
   ip?: string;
   requestId?: string;
+}
+
+const MAX_CHAIN_RETRIES = 6;
+const tenantQueues = new Map<string, Promise<unknown>>();
+
+function runSerializedForTenant<T>(tenantId: string, work: () => Promise<T>): Promise<T> {
+  const previous = tenantQueues.get(tenantId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(work);
+  const cleanup = next.finally(() => {
+    if (tenantQueues.get(tenantId) === cleanup) {
+      tenantQueues.delete(tenantId);
+    }
+  });
+  tenantQueues.set(tenantId, cleanup);
+  return next;
 }
 
 export function computeAuditHash(payload: {
@@ -94,63 +110,79 @@ async function shipToExternalSink(record: Record<string, unknown>): Promise<void
 }
 
 /**
- * HIPAA §164.312(b): access to ePHI must be recorded. This call is awaited and
- * allowed to fail the request: an unlogged write is worse than a failed write.
+ * HIPAA §164.312(b): access to ePHI must be recorded. Writes are serialized per
+ * tenant and guarded by a unique (tenantId, seq) index with optimistic retry
+ * so concurrent requests never fork the hash chain.
  */
-export async function recordAudit(input: AuditInput): Promise<void> {
-  const tenantObjectId = new Types.ObjectId(input.tenantId);
-  const previous = await AuditLog.findOne({ tenantId: tenantObjectId })
-    .sort({ _id: -1 })
-    .select('entryHash')
-    .lean<{ entryHash?: string }>();
+export function recordAudit(input: AuditInput): Promise<void> {
+  return runSerializedForTenant(input.tenantId, async () => {
+    const tenantObjectId = new Types.ObjectId(input.tenantId);
+    const actorRoles = input.actorRoles ?? [];
+    const changedFields = input.changedFields ?? [];
+    const outcome = input.outcome ?? 'success';
 
-  const prevHash = previous?.entryHash ?? 'GENESIS';
-  const actorRoles = input.actorRoles ?? [];
-  const changedFields = input.changedFields ?? [];
-  const outcome = input.outcome ?? 'success';
+    for (let attempt = 1; attempt <= MAX_CHAIN_RETRIES; attempt += 1) {
+      const previous = await AuditLog.findOne({ tenantId: tenantObjectId })
+        .sort({ seq: -1, _id: -1 })
+        .select('entryHash seq')
+        .lean<{ entryHash?: string; seq?: number }>();
 
-  const entryHash = computeAuditHash({
-    prevHash,
-    tenantId: input.tenantId,
-    actorId: input.actorId,
-    actorRoles,
-    action: input.action,
-    resourceType: input.resourceType,
-    resourceId: input.resourceId,
-    changedFields,
-    outcome,
-    requestId: input.requestId,
-  });
+      const prevHash = previous?.entryHash ?? 'GENESIS';
+      const seq = (previous?.seq ?? 0) + 1;
+      const entryHash = computeAuditHash({
+        prevHash,
+        tenantId: input.tenantId,
+        actorId: input.actorId,
+        actorRoles,
+        action: input.action,
+        resourceType: input.resourceType,
+        resourceId: input.resourceId,
+        changedFields,
+        outcome,
+        requestId: input.requestId,
+      });
 
-  const doc = await AuditLog.create({
-    tenantId: tenantObjectId,
-    actorId: input.actorId,
-    actorRoles,
-    action: input.action,
-    resourceType: input.resourceType,
-    resourceId: input.resourceId,
-    changedFields,
-    outcome,
-    ip: input.ip,
-    requestId: input.requestId,
-    prevHash,
-    entryHash,
-  });
+      try {
+        const doc = await AuditLog.create({
+          tenantId: tenantObjectId,
+          actorId: input.actorId,
+          actorRoles,
+          action: input.action,
+          resourceType: input.resourceType,
+          resourceId: input.resourceId,
+          changedFields,
+          outcome,
+          ip: input.ip,
+          requestId: input.requestId,
+          seq,
+          prevHash,
+          entryHash,
+        });
 
-  await shipToExternalSink({
-    id: String(doc._id),
-    tenantId: input.tenantId,
-    actorId: input.actorId ?? null,
-    actorRoles,
-    action: input.action,
-    resourceType: input.resourceType,
-    resourceId: input.resourceId ?? null,
-    changedFields,
-    outcome,
-    requestId: input.requestId ?? null,
-    prevHash,
-    entryHash,
-    at: new Date(doc.createdAt).toISOString(),
+        await shipToExternalSink({
+          id: String(doc._id),
+          seq,
+          tenantId: input.tenantId,
+          actorId: input.actorId ?? null,
+          actorRoles,
+          action: input.action,
+          resourceType: input.resourceType,
+          resourceId: input.resourceId ?? null,
+          changedFields,
+          outcome,
+          requestId: input.requestId ?? null,
+          prevHash,
+          entryHash,
+          at: new Date(doc.createdAt).toISOString(),
+        });
+        return;
+      } catch (error) {
+        if (isDuplicateKeyError(error) && attempt < MAX_CHAIN_RETRIES) {
+          continue;
+        }
+        throw error;
+      }
+    }
   });
 }
 
@@ -158,7 +190,7 @@ export async function verifyTenantAuditChain(
   tenantId: string,
 ): Promise<{ valid: boolean; checked: number; brokenAtId?: string }> {
   const rows = await AuditLog.find({ tenantId: new Types.ObjectId(tenantId) })
-    .sort({ _id: 1 })
+    .sort({ seq: 1, _id: 1 })
     .lean<AuditLogDoc[]>();
 
   let expectedPrev = 'GENESIS';

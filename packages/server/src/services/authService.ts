@@ -6,7 +6,7 @@ import { assertBaaSigned } from '../lib/baa.js';
 import { AppError, unauthenticated } from '../lib/errors.js';
 import { signJwt } from '../lib/jwtKeys.js';
 import { verifyPassword } from '../lib/password.js';
-import { verifyTotp } from '../lib/totp.js';
+import { verifyTotpStep } from '../lib/totp.js';
 import { RefreshToken } from '../models/refreshToken.js';
 import { Tenant, type TenantDoc } from '../models/tenant.js';
 import { User, type UserDoc } from '../models/user.js';
@@ -106,7 +106,7 @@ export async function verifyUserCredentials(
     email: input.email,
     status: 'active',
   })
-    .select('+passwordHash +mfaSecret')
+    .select('+passwordHash +mfaSecret +lastTotpStep')
     .lean<UserDoc>();
 
   if (!user) throw unauthenticated('Invalid credentials.');
@@ -133,8 +133,20 @@ export async function verifyUserCredentials(
         'Enter the 6-digit code from your authenticator app, or ask for a code by email.',
       );
     }
-    const secret = (user as UserDoc & { mfaSecret?: string }).mfaSecret;
-    const totpOk = secret !== undefined && verifyTotp(secret, input.mfaCode);
+    const userWithMfa = user as UserDoc & { mfaSecret?: string; lastTotpStep?: number };
+    const secret = userWithMfa.mfaSecret;
+    const totpStep = secret !== undefined ? verifyTotpStep(secret, input.mfaCode) : null;
+    let totpOk = false;
+    if (totpStep !== null) {
+      const priorStep = userWithMfa.lastTotpStep;
+      if (priorStep === undefined || priorStep === null || priorStep < totpStep) {
+        const claimed = await User.findOneAndUpdate(
+          { _id: user._id, lastTotpStep: priorStep ?? null },
+          { $set: { lastTotpStep: totpStep } },
+        );
+        totpOk = Boolean(claimed);
+      }
+    }
     // A live email code is an accepted second factor. Password plus code is still required.
     const emailOk = totpOk
       ? false

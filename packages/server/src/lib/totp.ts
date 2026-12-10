@@ -40,20 +40,30 @@ export function currentTotp(secretBase32: string): string {
   return hotp(base32Decode(secretBase32), Math.floor(Date.now() / 30_000));
 }
 
-/** RFC 6238 TOTP check with a +/- 1 step window for clock drift. */
-export function verifyTotp(secretBase32: string, code: string, window = 1): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+/**
+ * RFC 6238 TOTP check with a +/- 1 step window. Returns the matched counter
+ * step so callers can reject replays of the same code within the window.
+ */
+export function verifyTotpStep(secretBase32: string, code: string, window = 1): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   let secret: Buffer;
   try {
     secret = base32Decode(secretBase32);
   } catch {
-    return false;
+    return null;
   }
   const step = Math.floor(Date.now() / 30_000);
   for (let offset = -window; offset <= window; offset += 1) {
-    const expected = Buffer.from(hotp(secret, step + offset));
+    const candidateStep = step + offset;
+    const expected = Buffer.from(hotp(secret, candidateStep));
     const actual = Buffer.from(code);
-    if (expected.length === actual.length && timingSafeEqual(expected, actual)) return true;
+    if (expected.length === actual.length && timingSafeEqual(expected, actual)) {
+      return candidateStep;
+    }
   }
-  return false;
+  return null;
+}
+
+export function verifyTotp(secretBase32: string, code: string, window = 1): boolean {
+  return verifyTotpStep(secretBase32, code, window) !== null;
 }
