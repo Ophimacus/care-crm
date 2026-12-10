@@ -22,8 +22,6 @@ const TONES: Record<string, Tone> = {
   error: 'bad',
   urgent: 'bad',
   high: 'warn',
-  critical: 'bad',
-  low: 'warn',
   recorded: 'ok',
   no_consent: 'warn',
 };

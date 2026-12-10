@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, type CreatePatientPayload, type UpdatePatientPayload } from '../api';
 import { consentKeyFor, hasConsent } from '../lib/care';
 import type { Patient } from '../types';
+import { PageHeader } from './PageHeader';
 import { StatusPill } from './StatusPill';
 
 interface Props {
@@ -87,13 +88,32 @@ export function PatientPanel({
     };
   }, [token, selectedPatientId, onError]);
 
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return patients;
-    return patients.filter((patient) =>
-      `${patient.firstName} ${patient.lastName} ${patient.mrn}`.toLowerCase().includes(needle),
-    );
-  }, [patients, search]);
+  // Search runs server-side (?q=) so patients beyond the first loaded page are findable.
+  const [serverResults, setServerResults] = useState<Patient[] | null>(null);
+  useEffect(() => {
+    const needle = search.trim();
+    if (!needle) {
+      setServerResults(null);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      api
+        .listPatients(token, needle)
+        .then((res) => {
+          if (active) setServerResults(res.data);
+        })
+        .catch((err: unknown) => {
+          if (active) onError(err instanceof Error ? err.message : 'Could not search patients');
+        });
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [search, token, onError]);
+
+  const visible = search.trim() ? (serverResults ?? patients) : patients;
 
   const submitCreate = async (event: FormEvent) => {
     event.preventDefault();
@@ -198,10 +218,7 @@ export function PatientPanel({
 
   return (
     <section className="card">
-      <div className="panel-head">
-        <h2>Patients</h2>
-        <span className="count">{visible.length} shown</span>
-      </div>
+      <PageHeader title="Patients" meta={<span className="count">{visible.length} shown</span>} />
       <input
         type="search"
         className="search"

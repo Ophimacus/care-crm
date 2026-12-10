@@ -7,6 +7,7 @@ import { oauthRouter } from './oauth.js';
 import { patientsRouter } from './patients.js';
 import { tasksRouter } from './tasks.js';
 import { timeEntriesRouter } from './timeEntries.js';
+import { usersRouter } from './users.js';
 
 export const apiRouter = Router();
 
@@ -19,3 +20,4 @@ apiRouter.use('/tasks', tasksRouter);
 apiRouter.use('/time-entries', timeEntriesRouter);
 apiRouter.use('/audit-logs', auditLogsRouter);
 apiRouter.use('/integrations', integrationsRouter);
+apiRouter.use('/users', usersRouter);

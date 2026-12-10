@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import type { AuditLogEntry } from '../types';
+import { PageHeader } from './PageHeader';
 import { StatusPill } from './StatusPill';
 
 interface Props {
@@ -22,6 +23,7 @@ const RESOURCE_TYPES = [
 export function AuditLogPanel({ token, onError }: Props) {
   const [resourceType, setResourceType] = useState('all');
   const [entries, setEntries] = useState<AuditLogEntry[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -32,6 +34,7 @@ export function AuditLogPanel({ token, onError }: Props) {
         resourceType === 'all' ? undefined : resourceType,
       );
       setEntries(page.data);
+      setTotal(page.meta.total);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not load the audit log');
     } finally {
@@ -45,29 +48,26 @@ export function AuditLogPanel({ token, onError }: Props) {
 
   return (
     <section className="card">
-      <div className="panel-head">
-        <h2>Audit log</h2>
-        <div className="actions">
-          <select
-            aria-label="Filter audit records by record type"
-            value={resourceType}
-            onChange={(event) => setResourceType(event.target.value)}
-          >
-            <option value="all">All records</option>
-            {RESOURCE_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {type.replace(/_/g, ' ')}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="ghost" onClick={() => void load()}>
-            Refresh
-          </button>
-        </div>
-      </div>
+      <PageHeader title="Audit log">
+        <select
+          aria-label="Filter audit records by record type"
+          value={resourceType}
+          onChange={(event) => setResourceType(event.target.value)}
+        >
+          <option value="all">All records</option>
+          {RESOURCE_TYPES.map((type) => (
+            <option key={type} value={type}>
+              {type.replace(/_/g, ' ')}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="ghost" onClick={() => void load()}>
+          Refresh
+        </button>
+      </PageHeader>
 
       <p className="count" aria-live="polite">
-        {entries.length} records · newest first · field names only
+        {total} records · newest first · field names only
       </p>
 
       <ul className="list" aria-busy={loading}>

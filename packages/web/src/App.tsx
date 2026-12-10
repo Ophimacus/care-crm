@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, setSessionHandlers, setUnauthorizedHandler } from './api';
+import { AccountPanel } from './components/AccountPanel';
 import { AuditLogPanel } from './components/AuditLogPanel';
 import { LoginPanel } from './components/LoginPanel';
 import { PatientPanel } from './components/PatientPanel';
@@ -7,6 +8,7 @@ import { TaskPanel } from './components/TaskPanel';
 import { TimeEntryPanel } from './components/TimeEntryPanel';
 import { TodayPanel } from './components/TodayPanel';
 import { VitalsPanel } from './components/VitalsPanel';
+import { isOverdue } from './lib/care';
 import type { Patient, Session, Task } from './types';
 
 const SESSION_KEY = 'care-crm-session';
@@ -18,13 +20,7 @@ const TASK_WRITE_ROLES = ['org_admin', 'care_coordinator', 'clinician', 'billing
 const TIME_CREATE_ROLES = ['org_admin', 'care_coordinator', 'clinician'];
 const TIME_REVIEW_ROLES = ['org_admin', 'billing'];
 
-type View = 'today' | 'patients' | 'vitals' | 'tasks' | 'time' | 'audit';
-
-const isOverdueTask = (task: Task): boolean =>
-  Boolean(task.dueAt) &&
-  task.status !== 'done' &&
-  task.status !== 'cancelled' &&
-  new Date(task.dueAt as string).getTime() < Date.now();
+type View = 'today' | 'patients' | 'vitals' | 'tasks' | 'time' | 'audit' | 'accounts';
 
 const readSession = (): Session | null => {
   const raw = sessionStorage.getItem(SESSION_KEY);
@@ -70,8 +66,9 @@ export function App() {
   const canReviewTimeEntries =
     scopes.includes('user/TimeEntry.write') && hasRole(TIME_REVIEW_ROLES);
   const canReadAuditLogs = scopes.includes('user/AuditLog.rs');
+  const canManageUsers = roles.includes('org_admin');
 
-  const overdueCount = tasks.filter(isOverdueTask).length;
+  const overdueCount = tasks.filter((task) => isOverdue(task)).length;
 
   const navItems: Array<{ view: View; label: string; badge?: number; visible: boolean }> = [
     { view: 'today', label: 'Today', badge: overdueCount || undefined, visible: true },
@@ -80,11 +77,23 @@ export function App() {
     { view: 'tasks', label: 'Tasks', visible: canReadTasks },
     { view: 'time', label: 'Time entries', visible: canReadTimeEntries },
     { view: 'audit', label: 'Audit log', visible: canReadAuditLogs },
+    { view: 'accounts', label: 'Accounts', visible: canManageUsers },
   ];
 
   const activeView = navItems.find((item) => item.view === view && item.visible)
     ? view
     : (navItems.find((item) => item.visible)?.view ?? 'today');
+
+  const navGroups = [
+    { label: 'Workspace', views: ['today', 'patients', 'vitals', 'tasks'] as View[] },
+    { label: 'Operations', views: ['time'] as View[] },
+    { label: 'Governance', views: ['accounts', 'audit'] as View[] },
+  ]
+    .map((group) => ({
+      ...group,
+      items: navItems.filter((item) => item.visible && group.views.includes(item.view)),
+    }))
+    .filter((group) => group.items.length > 0);
 
   const notifyError = useCallback((message: string | null) => {
     setError(message);
@@ -214,20 +223,32 @@ export function App() {
 
       <div className="layout">
         <nav className="rail" aria-label="Workspace">
-          {navItems
-            .filter((item) => item.visible)
-            .map((item) => (
-              <button
-                key={item.view}
-                type="button"
-                className={item.view === activeView ? 'rail-item active' : 'rail-item'}
-                aria-current={item.view === activeView ? 'page' : undefined}
-                onClick={() => setView(item.view)}
-              >
-                <span>{item.label}</span>
-                {item.badge ? <span className="rail-badge">{item.badge}</span> : null}
-              </button>
-            ))}
+          {navGroups.map((group) => (
+            <div key={group.label} className="rail-group">
+              <span className="rail-group-label">{group.label}</span>
+              {group.items.map((item) => (
+                <button
+                  key={item.view}
+                  type="button"
+                  className={item.view === activeView ? 'rail-item active' : 'rail-item'}
+                  aria-current={item.view === activeView ? 'page' : undefined}
+                  aria-label={
+                    item.view === 'today' && item.badge
+                      ? `Today, ${item.badge} overdue ${item.badge === 1 ? 'task' : 'tasks'}`
+                      : undefined
+                  }
+                  onClick={() => setView(item.view)}
+                >
+                  <span>{item.label}</span>
+                  {item.badge ? (
+                    <span className="rail-badge" aria-hidden="true">
+                      {item.badge}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          ))}
         </nav>
 
         <main id="workspace" className="workspace">
@@ -289,6 +310,9 @@ export function App() {
           ) : null}
           {activeView === 'audit' && canReadAuditLogs ? (
             <AuditLogPanel token={session.token} onError={notifyError} />
+          ) : null}
+          {activeView === 'accounts' && canManageUsers ? (
+            <AccountPanel token={session.token} onSuccess={notifySuccess} onError={notifyError} />
           ) : null}
         </main>
       </div>

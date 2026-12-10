@@ -6,3 +6,4 @@ export * from './observation.js';
 export * from './task.js';
 export * from './timeEntry.js';
 export * from './webhook.js';
+export * from './user.js';

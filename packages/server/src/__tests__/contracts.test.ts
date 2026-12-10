@@ -3,9 +3,11 @@ import { describe, it } from 'node:test';
 import {
   CreateObservationSchema,
   CreatePatientSchema,
+  CreateUserSchema,
   OAuthTokenSchema,
   ReviewTimeEntrySchema,
   TASK_TRANSITIONS,
+  deriveScopesForRoles,
 } from '../contracts/index.js';
 
 describe('Zod contracts', () => {
@@ -69,6 +71,49 @@ describe('Zod contracts', () => {
     assert.deepEqual(TASK_TRANSITIONS.done, []);
     assert.deepEqual(TASK_TRANSITIONS.cancelled, []);
     assert.ok(TASK_TRANSITIONS.open.includes('in_progress'));
+  });
+
+  it('validates account creation payloads and rejects scope smuggling', () => {
+    const ok = CreateUserSchema.safeParse({
+      email: 'New.Person@Demo-Clinic.TEST',
+      displayName: 'New Person',
+      password: 'Care#Demo2026!',
+      roles: ['billing'],
+    });
+    assert.equal(ok.success, true);
+    if (ok.success) assert.equal(ok.data.email, 'new.person@demo-clinic.test');
+
+    const smuggled = CreateUserSchema.safeParse({
+      email: 'evil@demo-clinic.test',
+      displayName: 'Evil',
+      password: 'Care#Demo2026!',
+      roles: ['billing'],
+      scopes: ['user/AuditLog.rs'],
+    });
+    assert.equal(smuggled.success, false);
+
+    const shortPassword = CreateUserSchema.safeParse({
+      email: 'short@demo-clinic.test',
+      displayName: 'Short',
+      password: 'short',
+      roles: ['auditor'],
+    });
+    assert.equal(shortPassword.success, false);
+  });
+
+  it('derives least-privilege scopes from roles server-side', () => {
+    const billing = deriveScopesForRoles(['billing']);
+    assert.ok(billing.includes('user/TimeEntry.write'));
+    assert.ok(!billing.includes('patient/Observation.rs'));
+    assert.ok(!billing.includes('user/AuditLog.rs'));
+
+    const auditor = deriveScopesForRoles(['auditor']);
+    assert.ok(auditor.includes('user/AuditLog.rs'));
+    assert.ok(!auditor.includes('user/TimeEntry.write'));
+
+    const admin = deriveScopesForRoles(['org_admin']);
+    assert.ok(admin.includes('user/AuditLog.rs'));
+    assert.ok(admin.includes('patient/Patient.c'));
   });
 
   it('validates PKCE verifier format on OAuthTokenSchema', () => {

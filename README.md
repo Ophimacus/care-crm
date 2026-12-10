@@ -55,6 +55,7 @@ does not confirm that another practice's record exists.
 - Roles: `org_admin`, `care_coordinator`, `clinician`, `billing`, `auditor`.
 - Scopes follow SMART-on-FHIR least privilege (`patient/Observation.rs`, `user/CarePlan.write`, ...).
 - A token minted without a second factor is rejected on every route (`REQUIRE_MFA=true`).
+- Account creation (`POST /users`) is org_admin only; there is no self-registration. Scopes are derived from roles on the server, never accepted from the client. New users sign in with an email code (no TOTP secret is issued at creation).
 - Every mutation and every patient read writes an `AuditLog` row. Only field **names** are stored,
   never values, so the audit store holds no PHI. The write is awaited: an unlogged write fails.
 
@@ -100,6 +101,7 @@ All routes are under `/api/v1` and need `Authorization: Bearer <token>` unless n
 | POST | `/time-entries` | org_admin, care_coordinator, clinician |
 | POST | `/time-entries/:id/review` | org_admin, billing |
 | GET | `/audit-logs`, `/audit-logs/export`, `/audit-logs/verify` | org_admin, auditor |
+| POST | `/users` (create account; scopes derived from roles server-side) | org_admin |
 | POST | `/integrations/:source/observations` (HMAC, not JWT) | — |
 | GET | `/healthz`, `/readyz` (public) | — |
 
